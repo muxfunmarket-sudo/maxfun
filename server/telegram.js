@@ -24,6 +24,11 @@ export function mountTelegram(api,db,session){
  await session(res,false,id);res.json({ok:true});
  });
  const token=process.env.BOT_TOKEN,secret=process.env.TELEGRAM_WEBHOOK_SECRET,url=process.env.PUBLIC_BASE_URL;
+ let registeredBot=null;
+ api.get('/telegram/status',(_req,res)=>{
+ res.set('Cache-Control','no-store');
+ res.json(registeredBot?{ready:true,bot:registeredBot}:{ready:false});
+ });
  if(!token||!secret||!url?.startsWith('https://'))return;
  const bot=new Telegraf(token);
  bot.start(ctx=>{if(ctx.chat.type==='private')return ctx.reply('MAXFUN · 24/7',{reply_markup:{inline_keyboard:[[{text:ctx.from.language_code==='ru'?'Открыть магазин':'Do‘konni ochish',web_app:{url}}]]}})});
@@ -38,4 +43,28 @@ export function mountTelegram(api,db,session){
  if(!timingSafeEqual(digest(req.get('X-Telegram-Bot-Api-Secret-Token')||''),digest(secret)))return res.sendStatus(403);
  await bot.handleUpdate(req.body);res.sendStatus(200);
  });
+ if(process.env.NODE_ENV==='production'&&process.env.TELEGRAM_REGISTER_WEBHOOK==='1'){
+ const webhookUrl=new URL('/api/v1/telegram/webhook',url).href;
+ const register=async (attempt=1)=>{
+ try{
+ const existing=await bot.telegram.getWebhookInfo();
+ if(existing.url&&existing.url!==webhookUrl){
+ console.warn(JSON.stringify({event:'telegram_webhook_already_in_use'}));return;
+ }
+ const identity=await bot.telegram.getMe();
+ if(!identity?.is_bot||!identity.username)throw new Error('telegram_bot_identity_missing');
+ bot.botInfo=identity;
+ await bot.telegram.setWebhook(webhookUrl,{secret_token:secret,allowed_updates:['message'],drop_pending_updates:false});
+ const verified=await bot.telegram.getWebhookInfo();
+ if(verified.url!==webhookUrl)throw new Error('telegram_webhook_wrong_origin');
+ registeredBot=identity.username;
+ console.log(JSON.stringify({event:'telegram_webhook_ready'}));
+ }catch(e){
+ const code=Number(e?.response?.error_code);
+ console.warn(JSON.stringify({event:'telegram_webhook_not_ready',attempt,...(Number.isInteger(code)?{code}:{})}));
+ if(attempt<3&&![400,401,403,404].includes(code))setTimeout(()=>void register(attempt+1),3000*attempt).unref();
+ }
+ };
+ setImmediate(()=>void register());
+ }
 }
