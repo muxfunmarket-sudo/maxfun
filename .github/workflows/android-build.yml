@@ -1,5 +1,12 @@
 name: Build MAXFUN Android APK
 on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'server/**'
+      - 'database/**'
+      - 'package*.json'
+      - '.github/workflows/android-build.yml'
   workflow_dispatch:
     inputs:
       api_origin:
@@ -11,7 +18,7 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      VITE_API_BASE_URL: ${{ inputs.api_origin }}
+      VITE_API_BASE_URL: ${{ inputs.api_origin || 'https://maxfun-ci.invalid' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

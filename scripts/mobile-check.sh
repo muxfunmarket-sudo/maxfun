@@ -2,7 +2,8 @@
 set -eu
 mkdir -p .runtime
 export MAXFUN_TEST_DB=".runtime/qa-$(date +%s)-$$"
-export OPERATOR_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
+export OWNER_USERNAME=owner NODE_ENV=test RECEIPT_TEST_MEMORY=1 CLICK_INSTRUCTIONS='QA synthetic transfer destination'
+export OWNER_PASSWORD="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
 export PORT=38127
 node scripts/seed-qa.js
 node server/index.js > .runtime/mobile.log 2>&1 &

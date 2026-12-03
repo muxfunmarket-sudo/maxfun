@@ -7,4 +7,4 @@ Ushbu versiyada xaridor savat tuzadi, do‘kondan olib ketish uchun naqd buyurtm
 4. **Tekshirish** tugmasi serverdagi narx va qoldiqni tekshiradi. Jami summani ko‘rib, **Buyurtmani tasdiqlash** tugmasini bosing.
 5. **Buyurtmalar** bo‘limida holatni ko‘ring. Brauzer ma’lumotlarini o‘chirish mehmon tarixiga kirishni yo‘qotadi. Telefon raqami tasdiqlanmagan.
 
-Operator uchun shu sayt manziliga `/business` qo‘shing. Operator kalitini kiriting, buyurtmani ko‘rib chiqing va holatini yangilang. Faqat xaridor haqiqatan olganidan keyin topshirilgan deb belgilang. Bekor qilish mahsulot qoldig‘ini qaytaradi.
+Operator uchun shu sayt manziliga `/business` qo‘shing. Shaxsiy login va parolingizni kiriting, buyurtmani ko‘rib chiqing va holatini yangilang. Faqat xaridor haqiqatan olganidan keyin topshirilgan deb belgilang. Bekor qilish mahsulot qoldig‘ini qaytaradi.

@@ -1,3 +1,4 @@
+import {paymentScenario} from './payment-scenario.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -19,14 +20,14 @@ test('persisted cash pickup orders, atomic stock, authorization and staff transi
  await db.query("INSERT INTO products VALUES ($1,'QA','Sinov non','Тест хлеб',2500,1)",[id]);await db.close();
  const key=randomBytes(32).toString('hex');let server,url;
  async function start(){
- server=spawn(process.execPath,['server/index.js'],{env:{...process.env,PORT:'0',OPERATOR_KEY:key},stdio:['ignore','pipe','inherit']});
+ server=spawn(process.execPath,['server/index.js'],{env:{...process.env,NODE_ENV:'test',RECEIPT_TEST_MEMORY:'1',CLICK_INSTRUCTIONS:'QA ONLY',PORT:'0',OWNER_USERNAME:'owner',OWNER_PASSWORD:key},stdio:['ignore','pipe','inherit']});
  const line=await Promise.race([once(server.stdout,'data').then(([s])=>JSON.parse(s)),once(server,'exit').then(()=>{throw Error('Startup failed')})]);url='http://localhost:'+line.port+'/api/v1/';
  }
  async function stop(){if(server?.exitCode===null){const exit=once(server,'exit');server.kill();await exit}}
  t.after(stop);await start();
  const req=(path,body,cookie='')=>fetch(url+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',cookie},body:body&&JSON.stringify(body)});
  async function session(path='session',body={}){return (await req(path,body)).headers.get('set-cookie').split(';')[0]}
- const a=await session(),b=await session(),staff=await session('staff/login',{key});
+ const a=await session(),b=await session(),staff=await session('staff/login',{username:'owner',password:key});
  assert.equal((await (await req('products')).json()).length,24);
  assert.equal((await (await req('products?q=Тест%20хлеб')).json())[0].id,id);
  assert.equal((await req('staff/orders',undefined,a)).status,403);
@@ -46,4 +47,5 @@ test('persisted cash pickup orders, atomic stock, authorization and staff transi
  assert.equal((await (await req('orders',undefined,win)).json())[0].status,'accepted');
  assert.equal((await transition('cancelled')).status,200);
  assert.equal((await (await req('products?q=QA')).json())[0].stock,1);
+ await t.test('individual grants, revocation, CLICK review, rejection, replay and fulfillment gate',()=>paymentScenario({req,session,staff,a,b,payload}));
 });

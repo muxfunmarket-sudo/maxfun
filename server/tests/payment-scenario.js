@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {randomUUID,randomBytes} from 'node:crypto';
+import sharp from 'sharp';
+export async function paymentScenario({req,session,staff,a,b,payload}){
+ const pwd=randomBytes(16).toString('hex');
+ let cashierId;
+ for(const role of ['cashier','operator','catalog']){
+ const created=await req('staff/employees',{username:'qa-'+role,password:pwd,role,confirm:true},staff);
+ assert.equal(created.status,201);if(role==='cashier')cashierId=(await created.json()).id;
+ }
+ const login=role=>session('staff/login',{username:'qa-'+role,password:pwd});
+ const cashier=await login('cashier'),second=await login('cashier'),operator=await login('operator'),catalog=await login('catalog');
+ assert.equal((await req('staff/orders',undefined,cashier)).status,403);
+ assert.equal((await req('staff/payments',undefined,operator)).status,403);
+ assert.equal((await req('staff/employees',undefined,catalog)).status,403);
+ const order=await (await req('orders',{...payload,key:randomUUID(),payment_method:'click'},a)).json();
+ const path='orders/'+order.id+'/payment/';
+ const send=(act,body,actor,key=randomUUID())=>req(path+act,{key,...body},actor);
+ const history=async()=>(await (await req('orders',undefined,a)).json()).find(o=>o.id===order.id);
+ assert.equal((await history()).instructions,null);
+ assert.equal((await send('confirm-stock',{amount:2500,confirmed:true},catalog)).status,403);
+ assert.equal((await send('confirm-stock',{amount:2499,confirmed:true},operator)).status,409);
+ assert.equal((await send('confirm-stock',{amount:2500,confirmed:true},operator)).status,200);
+ assert.equal((await history()).instructions,'QA ONLY');
+ const ready=()=>req('staff/orders/'+order.id+'/status',{status:'ready'},operator);
+ assert.equal((await ready()).status,409);
+ const img=async color=>(await sharp({create:{width:12,height:12,channels:3,background:color}}).png().toBuffer()).toString('base64');
+ const image=await img('red'),upkey=randomUUID();
+ assert.equal((await send('receipt',{image},b)).status,404);
+ assert.equal((await send('receipt',{image:'YQ=='},a)).status,400);
+ assert.equal((await send('receipt',{image},a,upkey)).status,200);
+ assert.equal((await send('receipt',{image},a,upkey)).status,200);
+ const receiptPath='staff/payments/'+order.id+'/receipt';
+ assert.equal((await req(receiptPath,undefined,operator)).status,403);
+ const receipt=await req(receiptPath,undefined,cashier);assert.equal(receipt.headers.get('content-type'),'image/jpeg');assert.ok((await receipt.arrayBuffer()).byteLength>10);
+ assert.equal((await send('reject',{reason:'QA amount missing'},cashier)).status,200);
+ assert.equal((await history()).rejection,'QA amount missing');
+ assert.equal((await send('receipt',{image},a)).status,409);
+ assert.equal((await send('receipt',{image:await img('blue')},a)).status,200);
+ const confirmation={amount:2500,reference:'QA-'+randomUUID(),funds_received:true};
+ assert.equal((await send('verify',{...confirmation,funds_received:false},cashier)).status,400);
+ assert.equal((await send('verify',{...confirmation,amount:99},cashier)).status,409);
+ const key=randomUUID();
+ const attempts=await Promise.all([send('verify',confirmation,cashier,key),send('verify',confirmation,cashier,key)]);
+ assert.deepEqual(attempts.map(r=>r.status),[200,200]);
+ assert.equal((await send('verify',confirmation,cashier)).status,409);
+ assert.equal((await history()).payment_status,'verified');assert.equal((await ready()).status,200);
+ assert.equal((await req('staff/employees/'+cashierId+'/revoke',{confirm:true},staff)).status,200);
+ for(const cookie of [cashier,second])assert.equal((await req(receiptPath,undefined,cookie)).status,401);
+ assert.equal((await req('staff/login',{username:'qa-cashier',password:pwd})).status,403);
+}

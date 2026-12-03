@@ -4,7 +4,10 @@ import express from 'express';
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {z} from 'zod';
 import {openDatabase} from './db.js';
+import {bootstrap,mountEmployees,mountStaffLogin,permit} from './staff.js';
+import {clickEnabled,mountPayments} from './payments.js';
 const db=await openDatabase();
+await bootstrap(db);
 const app=express();
 const prod=process.env.NODE_ENV==='production';
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -16,6 +19,7 @@ app.use((req,res,next)=>{
   if(req.method==='POST' && (!req.is('application/json') || req.headers.origin && req.headers.origin!==(process.env.PUBLIC_BASE_URL||'http://'+req.get('host'))))return res.status(403).json({error:'origin'});
   next();
 });
+app.use('/api/v1/orders/:id/payment/receipt',express.json({limit:'1450kb'}));
 app.use(express.json({limit:'600kb'}));
 app.get('/health',(_,res)=>res.json({ok:true}));
 app.get('/ready',async(_,res)=>{await db.query('SELECT 1');res.json({ok:true})});
@@ -23,24 +27,21 @@ const api=express.Router();app.use('/api/v1',api);
 api.use(async(req,res,next)=>{
  const token=/\bmaxfun=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
  req.actor=token?hash(token):null;
- req.session=req.actor?(await db.query('SELECT staff,telegram_id FROM sessions WHERE digest=$1 AND expires>now()',[req.actor])).rows[0]:null;
+ req.session=req.actor?(await db.query('SELECT s.staff,s.telegram_id,s.employee_id,e.role FROM sessions s LEFT JOIN employees e ON e.id=s.employee_id WHERE s.digest=$1 AND s.expires>now() AND (NOT s.staff OR e.active)',[req.actor])).rows[0]:null;
  next();
 });
-async function session(res,staff,telegramId=null){
+async function session(res,staff,telegramId=null,employeeId=null){
  const token=randomBytes(32).toString('hex');
- await db.query("INSERT INTO sessions(digest,staff,expires,telegram_id) VALUES ($1,$2,now()+ interval '7 days',$3)",[hash(token),staff,telegramId]);
+ await db.query("INSERT INTO sessions(digest,staff,expires,telegram_id,employee_id) VALUES ($1,$2,now()+ interval '7 days',$3,$4)",[hash(token),staff,telegramId,employeeId]);
  res.cookie('maxfun',token,{httpOnly:true,secure:prod,sameSite:'strict',maxAge:604800000,path:'/'});
 }
 mountTelegram(api,db,session);
 api.post('/session',async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
 const attempts=new Map();
 setInterval(()=>{for(const [key,item] of attempts)if(item.until<Date.now())attempts.delete(key)},60000).unref();
-api.post('/staff/login',async(req,res)=>{
+mountStaffLogin(api,db,session,(req,res,next)=>{
  const attempt=attempts.get(req.ip)||{n:0,until:Date.now()+60000};attempts.set(req.ip,attempt);
- if(++attempt.n>10)fail(429,'retry_later');
- const key=z.string().max(256).parse(req.body.key);
- if(!process.env.OPERATOR_KEY || !timingSafeEqual(Buffer.from(hash(key)),Buffer.from(hash(process.env.OPERATOR_KEY))))fail(403,'forbidden');
- await session(res,true);res.json({ok:true});
+ if(++attempt.n>10)fail(429,'retry_later');next();
 });
 api.get('/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
@@ -49,6 +50,11 @@ api.get('/products',async(req,res)=>{
 });
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
 api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});
+api.post('/logout',async(req,res)=>{await db.query('UPDATE sessions SET expires=now() WHERE digest=$1',[req.actor]);res.clearCookie('maxfun',{path:'/'});res.json({ok:true})});
+api.use('/staff/catalog',(req,res,next)=>{permit(req,'catalog');next()});
+api.use('/staff/orders',(req,res,next)=>{permit(req,'orders');next()});
+mountEmployees(api,db);
+mountPayments(api,db);
 mountCatalog(api,db);
 const item=z.object({id:z.uuid(),quantity:z.number().int().min(1).max(999)});
 const cart=z.array(item).min(1).max(100).refine(xs=>new Set(xs.map(x=>x.id)).size===xs.length);
@@ -63,15 +69,17 @@ async function quote(tx,items,lock=false){
 }
 api.post('/checkout/quote',async(req,res)=>res.json(await quote(db,cart.parse(req.body.items))));
 api.post('/orders',async(req,res)=>{
- const data=z.object({key:z.uuid(),name:z.string().trim().min(1).max(100),phone:z.string().regex(/^\+998\d{9}$/),items:cart,total:z.number().int().nonnegative()}).strict().parse(req.body);
+ const data=z.object({key:z.uuid(),name:z.string().trim().min(1).max(100),phone:z.string().regex(/^\+998\d{9}$/),items:cart,payment_method:z.enum(['cash','click']).optional(),total:z.number().int().nonnegative()}).strict().parse(req.body);
  const fingerprint=hash(JSON.stringify(data));
  const order=await db.transaction(async tx=>{
   await tx.query('SELECT digest FROM sessions WHERE digest=$1 FOR UPDATE',[req.actor]);
   const previous=(await tx.query('SELECT id,total,status,fingerprint FROM orders WHERE customer=$1 AND request_key=$2',[req.actor,data.key])).rows[0];
   if(previous){if(previous.fingerprint!==fingerprint)fail(409,'key_conflict');return {id:previous.id,total:previous.total,status:previous.status}}
+  if(data.payment_method==='click'&&!clickEnabled())fail(503,'click_unavailable');
   const {lines,total}=await quote(tx,data.items,true);if(total!==data.total)fail(409,'price_changed');
   const id=randomUUID();
-  await tx.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status) VALUES ($1,$2,$3,$4,$5,$6,$7,'new')",[id,req.actor,data.key,fingerprint,data.name,data.phone,total]);
+  await tx.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status,payment_method) VALUES ($1,$2,$3,$4,$5,$6,$7,'new',$8)",[id,req.actor,data.key,fingerprint,data.name,data.phone,total,data.payment_method||'cash']);
+  if(data.payment_method==='click')await tx.query("INSERT INTO payments(order_id,status,amount) VALUES ($1,'awaiting_stock',$2)",[id,total]);
   for(const line of lines){
    await tx.query('INSERT INTO order_items VALUES ($1,$2,$3,$4,$5)',[id,line.id,line.name,line.quantity,line.price]);
    await tx.query('UPDATE products SET stock=stock-$2 WHERE id=$1',[line.id,line.quantity]);
@@ -80,8 +88,8 @@ api.post('/orders',async(req,res)=>{
   return {id,total,status:'new'};
  });res.json(order);
 });
-api.get('/orders',async(req,res)=>res.json((await db.query('SELECT id,total,status,created FROM orders WHERE customer=$1 OR customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY created DESC LIMIT 50',[req.actor,req.session.telegram_id])).rows));
-api.get('/staff/orders',async(req,res)=>res.json((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,
+api.get('/orders',async(req,res)=>res.json((await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,p.status AS payment_status,p.rejection, CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id])).rows));
+api.get('/staff/orders',async(req,res)=>res.json((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,o.payment_method,(SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
  (SELECT json_agg(json_build_object('name',i.name,'quantity',i.quantity)) FROM order_items i WHERE i.order_id=o.id) AS items
  FROM orders o ORDER BY o.created DESC LIMIT 100`)).rows));
 api.post('/staff/orders/:id/status',async(req,res)=>{
@@ -89,8 +97,12 @@ api.post('/staff/orders/:id/status',async(req,res)=>{
  const status=z.enum(['accepted','ready','collected','cancelled']).parse(req.body.status);
  const allowed={accepted:['new'],ready:['accepted'],collected:['ready'],cancelled:['new','accepted','ready']};
  await db.transaction(async tx=>{
- const old=(await tx.query('SELECT status FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
+ const old=(await tx.query('SELECT status,payment_method FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
  if(!old||!allowed[status].includes(old.status))fail(409,'transition');
+ if(old.payment_method==='click'){
+ const payment=(await tx.query('SELECT status FROM payments WHERE order_id=$1',[id])).rows[0];
+ if(status==='accepted'||status!=='cancelled'&&payment.status!=='verified'||status==='cancelled'&&['review','verified','awaiting_receipt','rejected'].includes(payment.status))fail(409,'payment_state');
+ }
  await tx.query('UPDATE orders SET status=$2 WHERE id=$1',[id,status]);
  if(status==='cancelled')await tx.query('UPDATE products p SET stock=p.stock+i.quantity FROM order_items i WHERE i.order_id=$1 AND i.product_id=p.id',[id]);
  await tx.query('INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,$3)',[id,req.actor,status]);
