@@ -3,7 +3,9 @@ import {mountDriverQr} from './driver-qr.js';
 import {mountDeliveryLive} from './delivery-live.js';
 import {calculateOrder,placeOrder} from './order-core.js';
 import {getDeliveries,mountDeliveryPublic,mountDeliveryStaff,cancelDelivery} from './delivery.js';
-import {mountTelegram} from './telegram.js';
+import {mountStaffAuth} from './staff-auth.js';
+import {mountStaffApkUpload} from './staff-apk.js';
+import {mountTelegram,verifyInitData} from './telegram.js';
 import {mountAndroidLink} from './android-link.js';
 import {mountAppUpdate} from './app-update.js';
 import {mountSubstitutions,getOrderProposals,hasPendingSubstitution,supersedePendingSubstitutions} from './substitutions.js';
@@ -45,6 +47,8 @@ async function session(res,staff,telegramId=null,employeeId=null){
  res.cookie('maxfun',token,{httpOnly:true,secure:prod,sameSite:'strict',maxAge:604800000,path:'/'});
 }
 const telegram=mountTelegram(api,db,session);
+mountStaffAuth(api,db,session,verifyInitData);
+mountStaffApkUpload(api,db);
 mountDeliveryPublic(api,db);
 mountAndroidLink(api,db);
 mountAppUpdate(api);
@@ -60,12 +64,12 @@ api.get('/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
  const category=productCategory.optional().parse(req.query.category);
- res.json((await db.query("SELECT p.id,p.sku,p.name_uz,p.name_ru,p.price,p.category,p.sample,p.available, CASE WHEN p.available AND NOT p.sample THEN 999 ELSE 0 END AS stock, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE p.archived_at IS NULL AND (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2) AND ($4::text IS NULL OR category=$4) ORDER BY sample,sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset,category??null])).rows);
+ res.json((await db.query("SELECT p.id,p.sku,p.name_uz,p.name_ru,p.price,p.category,p.sample,p.available, CASE WHEN p.available AND NOT p.sample THEN 999 ELSE 0 END AS stock, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE p.archived_at IS NULL AND (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2 OR p.barcode=upper(trim($2))) AND ($4::text IS NULL OR category=$4) ORDER BY sample,sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset,category??null])).rows);
 });
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
 api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});
 api.post('/logout',async(req,res)=>{await db.query('UPDATE sessions SET expires=now() WHERE digest=$1',[req.actor]);res.clearCookie('maxfun',{path:'/'});res.json({ok:true})});
-api.use('/staff/catalog',(req,res,next)=>{permit(req,'catalog');next()});
+api.use('/staff/catalog',(req,res,next)=>{permit(req,req.method==='POST'&&req.path==='/products'?'catalog.create':'catalog');next()});
 api.use('/staff/orders',(req,res,next)=>{permit(req,'orders');next()});
 mountEmployees(api,db);
 mountPayments(api,db);
@@ -87,9 +91,9 @@ async function withProposals(rows,staff=false){
  return rows.map(o=>({...o,proposal:proposals.get(o.id)??null,delivery:deliveries.get(o.id)??null}));
 }
 api.get('/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,p.status AS payment_status,p.rejection, CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id])).rows)));
-api.get('/staff/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,o.payment_method,o.claimed_by,(SELECT e.username FROM employees e WHERE e.id=o.claimed_by) AS claimed_name,(SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
+api.get('/staff/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,o.payment_method,o.claimed_by,(SELECT e.username FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee')) AS claimed_name,(SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'quantity',i.quantity)) FROM order_items i WHERE i.order_id=o.id) AS items
- FROM orders o ORDER BY o.created DESC LIMIT 100`)).rows,true)));
+ FROM orders o ORDER BY (o.status IN ('new','accepted','ready')) DESC,o.created DESC LIMIT 100`)).rows,true)));
 api.post('/staff/orders/:id/status',async(req,res)=>{
  const id=z.uuid().parse(req.params.id);
  const status=z.enum(['accepted','ready','collected','cancelled']).parse(req.body.status);

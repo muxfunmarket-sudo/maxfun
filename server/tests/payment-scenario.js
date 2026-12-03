@@ -1,18 +1,25 @@
 import assert from 'node:assert/strict';
-import {randomUUID,randomBytes} from 'node:crypto';
+import {randomUUID,createHmac} from 'node:crypto';
 import sharp from 'sharp';
-export async function paymentScenario({req,session,staff,a,b,payload}){
- const pwd=randomBytes(16).toString('hex');
- let cashierId;
- for(const role of ['cashier','operator','catalog']){
- const created=await req('staff/employees',{username:'qa-'+role,password:pwd,role,confirm:true},staff);
- assert.equal(created.status,201);if(role==='cashier')cashierId=(await created.json()).id;
- }
- const login=role=>session('staff/login',{username:'qa-'+role,password:pwd});
- const cashier=await login('cashier'),second=await login('cashier'),operator=await login('operator'),catalog=await login('catalog');
- assert.equal((await req('staff/orders',undefined,cashier)).status,403);
+export async function paymentScenario({req,session,staff,a,b,payload,testBotToken}){
+ const signature=(id,ago=0)=>{
+  const params=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)-ago),user:JSON.stringify({id})});
+  const key=createHmac('sha256','WebAppData').update(testBotToken).digest();
+  params.set('hash',createHmac('sha256',key).update([...params].map(([k,v])=>k+'='+v).join('\n')).digest('hex'));
+  return params.toString();
+ };
+ assert.equal((await req('auth/staff/telegram',{initData:signature(912346)})).status,403);
+ const created=await req('staff/employees',{telegram_id:'912345',confirm:true},staff);
+ assert.equal(created.status,201);const employeeId=(await created.json()).id;
+ assert.equal((await req('auth/staff/telegram',{initData:signature(912345,600)})).status,401);
+ const login=()=>session('auth/staff/telegram',{initData:signature(912345)});
+ const operator=await login(),second=await login();
+ const cashier=staff,catalog=a;
+ assert.equal((await req('staff/orders',undefined,operator)).status,200);
  assert.equal((await req('staff/payments',undefined,operator)).status,403);
- assert.equal((await req('staff/employees',undefined,catalog)).status,403);
+ assert.equal((await req('staff/employees',undefined,operator)).status,403);
+ assert.equal((await req('staff/catalog/import',{csv:'',confirm:true},operator)).status,403);
+ assert.equal((await req('staff/catalog/products',{name:'Sinov xodim qoshiqlari',price:2500},operator)).status,201);
  const order=await (await req('orders',{...payload,key:randomUUID(),payment_method:'click'},a)).json();
  const path='orders/'+order.id+'/payment/';
  const send=(act,body,actor,key=randomUUID())=>req(path+act,{key,...body},actor);
@@ -45,7 +52,7 @@ export async function paymentScenario({req,session,staff,a,b,payload}){
  assert.deepEqual(attempts.map(r=>r.status),[200,200]);
  assert.equal((await send('verify',confirmation,cashier)).status,409);
  assert.equal((await history()).payment_status,'verified');assert.equal((await ready()).status,200);
- assert.equal((await req('staff/employees/'+cashierId+'/revoke',{confirm:true},staff)).status,200);
- for(const cookie of [cashier,second])assert.equal((await req(receiptPath,undefined,cookie)).status,401);
- assert.equal((await req('staff/login',{username:'qa-cashier',password:pwd})).status,403);
+ assert.equal((await req('staff/employees/'+employeeId+'/revoke',{confirm:true},staff)).status,200);
+ for(const cookie of [operator,second])assert.equal((await req(receiptPath,undefined,cookie)).status,401);
+ assert.equal((await req('auth/staff/telegram',{initData:signature(912345)})).status,403);
 }

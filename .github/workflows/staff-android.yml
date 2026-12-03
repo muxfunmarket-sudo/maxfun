@@ -1,0 +1,89 @@
+name: Build private MAXFUN Business APK
+on:
+  push:
+    branches: [codex/maxfun]
+    paths:
+      - 'apps/**'
+      - '.github/workflows/staff-android.yml'
+      - 'server/staff-apk.js'
+      - 'package*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-apk:
+    if: github.repository == 'muxfunmarket-sudo/maxfun' && github.ref == 'refs/heads/codex/maxfun'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VITE_MAXFUN_APP: staff
+      VITE_API_BASE_URL: https://maxfun-web-staging.up.railway.app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: test -f "$ANDROID_HOME/platforms/android-36/android.jar" && test -d "$ANDROID_HOME/build-tools/36.0.0"
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx --no-install cap sync android
+      - run: bash ./gradlew --no-daemon assembleDebug -PmaxfunStaff=true
+        working-directory: apps/android
+      - name: Verify and privately install artifact for the Telegram bot
+        env:
+          STAFF_APK_KEYSTORE_B64: ${{ secrets.STAFF_APK_KEYSTORE_B64 }}
+          STAFF_APK_STORE_PASSWORD: ${{ secrets.STAFF_APK_STORE_PASSWORD }}
+          STAFF_APK_KEY_PASSWORD: ${{ secrets.STAFF_APK_KEY_PASSWORD }}
+          STAFF_APK_KEY_ALIAS: ${{ secrets.STAFF_APK_KEY_ALIAS }}
+        run: |
+          base="$ANDROID_HOME/build-tools/36.0.0"
+          apk="$RUNNER_TEMP/MAXFUN-Business.apk"
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          if [[ -n "$STAFF_APK_KEYSTORE_B64" ]]; then
+            : "${STAFF_APK_STORE_PASSWORD:?Missing store password}"
+            : "${STAFF_APK_KEY_PASSWORD:?Missing key password}"
+            : "${STAFF_APK_KEY_ALIAS:?Missing alias}"
+            umask 077
+            trap 'rm -f "$RUNNER_TEMP/business.keystore"' EXIT
+            printf '%s' "$STAFF_APK_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/business.keystore"
+            "$base/apksigner" sign --ks "$RUNNER_TEMP/business.keystore" --ks-key-alias "$STAFF_APK_KEY_ALIAS" \
+              --ks-pass env:STAFF_APK_STORE_PASSWORD --key-pass env:STAFF_APK_KEY_PASSWORD "$apk"
+          else
+            echo "::warning::Debug certificate changes on fresh runners; Android may require reinstalling the next build."
+          fi
+          "$base/apksigner" verify "$apk"
+          "$base/aapt2" dump badging "$apk" > "$RUNNER_TEMP/staff-badging.txt"
+          grep -Fq "package: name='uz.maxfun.market.staff'" "$RUNNER_TEMP/staff-badging.txt"
+          grep -Fq "application-label:'MAXFUN Business'" "$RUNNER_TEMP/staff-badging.txt"
+          hash="$(sha256sum "$apk" | cut -d' ' -f1)"
+          endpoint="$VITE_API_BASE_URL/api/v1/internal/staff-apk"
+          for attempt in {1..20}; do
+            token="$(curl --silent --show-error --fail --get \
+              --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              --data-urlencode "audience=$endpoint#sha256=$hash" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)"
+            echo "::add-mask::$token"
+            code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --connect-timeout 10 --max-time 90 --request PUT --header "Authorization: Bearer $token" \
+              --header 'Content-Type: application/vnd.android.package-archive' --header "X-APK-SHA256: $hash" \
+              --data-binary "@$apk" "$endpoint")" || code=000
+            if [[ "$code" == 204 ]]; then
+              echo "Private staff APK is available to the authorized Telegram bot."
+              exit 0
+            fi
+            echo "Protected APK storage returned HTTP $code (attempt $attempt)."
+            case "$code" in
+              000|401|404|405|502|503|504) sleep 15 ;;
+              *) exit 1 ;;
+            esac
+          done
+          exit 1

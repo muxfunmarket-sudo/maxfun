@@ -55,6 +55,7 @@ export function mountTelegram(api,db,session){
   buttons.push([{text:choose(ctx,'Telefon raqamni tasdiqlash','Подтвердить номер телефона'),callback_data:'verify-phone'}]);
   buttons.push([{text:choose(ctx,'Bot ichida buyurtma','Заказать в боте'),callback_data:'shop:menu'}]);
   buttons.push([{text:choose(ctx,'Haydovchilar','Водителям'),callback_data:'taxi:menu'}]);
+  buttons.push(...await staff.welcomeButtons(ctx));
   return ctx.reply(choose(ctx,'MAXFUN · 24/7. Android ilovasiga kirish uchun uni ochib Telegram orqali ulaning.','MAXFUN · 24/7. Для входа откройте Android-приложение и подключитесь через Telegram.'),{reply_markup:{inline_keyboard:buttons}});
  };
  const requestPhone=ctx=>ctx.reply(choose(ctx,
@@ -83,7 +84,9 @@ export function mountTelegram(api,db,session){
    }catch{/* No order, location or reason is revealed to unauthorized scanners. */}
    return ctx.reply(choose(ctx,'QR eskirgan yoki bu taxi topshirig‘iga ruxsatingiz yo‘q. /driver ni oching.','QR истёк либо доставка недоступна для вас. Откройте /driver.'));
   }
-  if(!ctx.startPayload?.startsWith('app_'))return welcome(ctx);
+  if(!ctx.startPayload?.startsWith('app_')){
+   await welcome(ctx);void staff.sendWelcomeApk(ctx).catch(()=>{});return;
+  }
   const link=await bindAndroidLink(db,ctx.startPayload.slice(4),tg);
   if(!link)return ctx.reply(choose(ctx,'Ulash kodi eskirgan. Ilovada qayta boshlang.','Код истёк. Начните заново в приложении.'));
   const customer=(await db.query('SELECT phone FROM telegram_customers WHERE id=$1',[tg])).rows[0];

@@ -9,8 +9,8 @@ export const categories=[
  ['tea','Choy va qahva','Чай и кофе'],['fresh','Meva va sabzavot','Овощи и фрукты'],['household','Uy-ro‘zg‘or','Для дома'],['other','Boshqa','Другое'],
 ] as const;
 type Product={id:string,name_uz:string,name_ru:string,price:number,available:boolean,category:string,sample:boolean,sku:string};
-export function CategorySelect({ru,value,onChange}:{ru:boolean,value:string,onChange:(v:string)=>void}){
- return <select value={value} onChange={e=>onChange(e.target.value)}>{categories.map(([key,uz,rus])=><option key={key} value={key}>{ru?rus:uz}</option>)}</select>;
+export function CategorySelect({ru,value,onChange,label}:{ru:boolean,value:string,onChange:(v:string)=>void,label?:string}){
+ return <select aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>{categories.map(([key,uz,rus])=><option key={key} value={key}>{ru?rus:uz}</option>)}</select>;
 }
 export function CatalogArt({category,sku}:{category:string,sku:string}){
  const color=sku.includes('-PE')?'#3058bc':sku.includes('-COC')?'#be292c':sku.includes('-FAN')?'#f27921':sku.includes('-SPR')?'#1d9558':

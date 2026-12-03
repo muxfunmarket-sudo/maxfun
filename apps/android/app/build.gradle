@@ -1,14 +1,22 @@
 apply plugin: 'com.android.application'
 
+def staffBuild = providers.gradleProperty('maxfunStaff').orNull == 'true'
+
 android {
     namespace = "uz.maxfun.market"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "uz.maxfun.market"
+        applicationId (staffBuild ? "uz.maxfun.market.staff" : "uz.maxfun.market")
+        if (staffBuild) {
+            resValue 'string', 'maxfun_staff_app_name', 'MAXFUN Business'
+            manifestPlaceholders = [maxfunAppLabel: '@string/maxfun_staff_app_name', maxfunActivityLabel: '@string/maxfun_staff_app_name']
+        } else {
+            manifestPlaceholders = [maxfunAppLabel: '@string/app_name', maxfunActivityLabel: '@string/title_activity_main']
+        }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "1.0.5"
+        versionCode (staffBuild ? 1 : 6)
+        versionName (staffBuild ? "1.0.0" : "1.0.5")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

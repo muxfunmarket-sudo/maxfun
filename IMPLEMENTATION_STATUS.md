@@ -23,3 +23,9 @@ Required owner configuration includes store contact and policies, delivery rules
 Implement customer-approved delivery quotations and an owner-approved driver roster. Follow with atomic offer acceptance, assigned-driver-only access, pickup and delivery confirmation, and an idempotent cash ledger and settlement review. Cover simultaneous driver acceptance and duplicate settlement.
 
 Increment 2 verification: six Node tests passed against a fresh standalone PostgreSQL instance, including signed private storage requests to a loopback S3 test endpoint. The 360×800 browser exercised cash and CLICK orders, rejection, replacement, verification and status refresh. PR debug builds now use https://maxfun-ci.invalid for build-only verification.
+
+## MAXFUN Business and manual catalog reset
+- Migration 015 archives the existing catalog without deleting order history or snapshots; migration 016 optionally stores unique normalized product codes. Camera/gallery, live scanner and image-code fallback are separate controls; codes require manual names and prices.
+- Migration 017 introduces one employee grant for working orders and adding products. Only the owner appoints or revokes. Staff Mini App validates signed Telegram launch data; staff Android exchanges a verified Telegram pairing for a separate revocable staff session.
+- Migration 018 stores the independently assembled staff APK privately for authorized Telegram delivery. CI verifies package identity and sends the APK over a narrow GitHub OIDC-authenticated upload. Stable signing credentials and physical Android test remain separate verification.
+- See [phone owner guide](docs/MAXFUN_BUSINESS_UZ.md) and [catalog reset notes](docs/CATALOG_ARCHIVE_UZ.md).

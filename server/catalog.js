@@ -17,9 +17,12 @@ export function parseCatalog(text){
  });
 }
 export const productCategory=z.enum(['water','soft-drinks','meat','oils','chocolate','other','juices','dairy','bakery','pantry','snacks','tea','household','fresh']);
+const barcode=z.string().max(160)
+ .transform(value=>value.normalize('NFKC').trim().toUpperCase())
+ .pipe(z.string().regex(/^[A-Z0-9][A-Z0-9._-]{0,95}$/));
 const quickProduct=z.object({
  name:safe,price:z.number().int().min(1).max(100000000),category:productCategory.default('other'),
- available:z.boolean().default(true),
+ available:z.boolean().default(true),barcode:barcode.optional(),
  image:z.string().min(4).max(400000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional(),
 }).strict();
 async function compressProductPhoto(encoded){
@@ -48,8 +51,8 @@ export function mountCatalog(api,db){
  api.get('/staff/catalog/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
- res.json((await db.query(`SELECT id,name_uz,name_ru,price,available,category,sample,sku FROM products
- WHERE archived_at IS NULL AND (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku ILIKE $1) ORDER BY sample,sku LIMIT 24 OFFSET $2`,['%'+q+'%',offset])).rows);
+ res.json((await db.query(`SELECT id,name_uz,name_ru,price,available,category,sample,sku,barcode FROM products
+ WHERE archived_at IS NULL AND (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku ILIKE $1 OR barcode=$3) ORDER BY sample,sku LIMIT 24 OFFSET $2`,['%'+q+'%',offset,q.normalize('NFKC').trim().toUpperCase()])).rows);
  });
  api.post('/staff/catalog/products/:id/update',async(req,res)=>{
  const id=z.uuid().parse(req.params.id);
@@ -81,11 +84,16 @@ export function mountCatalog(api,db){
  try{photo=await compressProductPhoto(product.image)}catch{return res.status(400).json({error:'invalid_photo'})}
  }
  const id=randomUUID(),sku='MF-'+id;
- await db.transaction(async tx=>{
- await tx.query('INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available) VALUES ($1,$2,$3,$3,$4,0,$5,$6)',[id,sku,product.name,product.price,product.category,product.available]);
- if(photo)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2)',[id,photo]);
+ const created=await db.transaction(async tx=>{
+ const row=(await tx.query(`INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available,barcode)
+ VALUES ($1,$2,$3,$3,$4,0,$5,$6,$7)
+ ON CONFLICT(barcode) WHERE archived_at IS NULL AND barcode IS NOT NULL DO NOTHING
+ RETURNING id,sku,available,barcode`,[id,sku,product.name,product.price,product.category,product.available,product.barcode??null])).rows[0];
+ if(row&&photo)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2)',[row.id,photo]);
+ return row;
  });
- res.status(201).json({id,sku,available:product.available});
+ if(!created)return res.status(409).json({error:'duplicate_barcode'});
+ res.status(201).json(created);
  });
  api.post('/staff/catalog/import',async(req,res)=>{
  const {csv,confirm}=z.object({csv:z.string().max(500000),confirm:z.boolean()}).strict().parse(req.body);

@@ -13,3 +13,9 @@ COMMIT;
 ```
 
 Katalogni kundalik yuritishda miqdor kiritish talab qilinmaydi. Mahsulot sotuvga ochiq yoki yopiq bo‘lishi mumkin.
+
+## Yangi mahsulotni telefonda qo‘shish
+
+**Xodim → Mahsulot qo‘shish** oynasida toifa, nom va narxni kiriting. Mahsulot suratini **Rasmga olish** yoki galereyadagi **Rasm** orqali tanlang. **QR yoki shtrix-kodni skanerlash** kamerani faqat tugmani bosganingizdan keyin ishga tushiradi. Kamera ruxsati berilmasa, kod rasmini tanlash yoki uni qo‘lda yozish mumkin. Skanerlangan rasm telefonda o‘qiladi; faqat tanlangan mahsulot fotosi serverga saqlanadi.
+
+Shtrix-kod ixtiyoriy, lekin ikki faol mahsulotga bitta kod biriktirilmaydi. Boshidagi nollar saqlanadi; harflar katta ko‘rinishga keltiriladi. Mahsulot kodi o‘rniga havola yoki maxfiy QR matni qabul qilinmaydi. Kod yo‘q bo‘lsa ham, tizim ichki mahsulot raqamini yaratadi.

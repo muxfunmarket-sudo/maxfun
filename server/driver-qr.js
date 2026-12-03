@@ -1,4 +1,5 @@
 import {createHash,randomBytes} from 'node:crypto';
+import {guardOrderStaff} from './staff-dispatch.js';
 import QRCode from 'qrcode';
 import {z} from 'zod';
 
@@ -10,7 +11,7 @@ const digest=code=>createHash('sha256').update(code,'ascii').digest('hex');
 const uuid=z.uuid();
 function fail(status,code){throw Object.assign(Error(code),{status,code})}
 
-export async function issueDriverQr(db,orderId,botUsername){
+export async function issueDriverQr(db,orderId,botUsername,req){
  if(typeof botUsername!=='string'||!botUsernamePattern.test(botUsername))fail(503,'driver_qr_bot_unavailable');
  const id=uuid.parse(orderId);
  const code=randomBytes(24).toString('base64url');
@@ -21,6 +22,7 @@ export async function issueDriverQr(db,orderId,botUsername){
   const delivery=(await tx.query('SELECT status FROM deliveries WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
   if(!delivery)fail(404,'unknown_delivery');
   if(order.status!=='ready'||order.payment_method!=='cash'||!activeStages.has(delivery.status))fail(409,'driver_qr_not_ready');
+  if(req?.session?.employee_id)await guardOrderStaff(tx,id,req,'qr');
   const r=await tx.query(`INSERT INTO driver_qr_tickets(order_id,token_hash,expires_at)
    VALUES ($1,$2,CURRENT_TIMESTAMP+interval '3 minutes')
    ON CONFLICT(order_id) DO UPDATE SET token_hash=EXCLUDED.token_hash,expires_at=EXCLUDED.expires_at
@@ -49,9 +51,9 @@ export async function resolveDriverQr(db,code,telegramId){
 
 export function mountDriverQr(api,db,getBotUsername){
  api.post('/staff/orders/:id/delivery/qr',async(req,res)=>{
-  if(!['owner','operator'].includes(req.session?.role))fail(403,'forbidden');
+  if(!['owner','employee','operator'].includes(req.session?.role))fail(403,'forbidden');
   z.object({}).strict().parse(req.body??{});
-  const {url,expires_at}=await issueDriverQr(db,req.params.id,await getBotUsername?.());
+  const {url,expires_at}=await issueDriverQr(db,req.params.id,await getBotUsername?.(),req);
   const image=await QRCode.toDataURL(url,{type:'image/png',width:288,margin:4,errorCorrectionLevel:'M'});
   res.set('Cache-Control','private, no-store');
   res.status(201).json({image,expires_at});

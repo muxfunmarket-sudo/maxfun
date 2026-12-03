@@ -1,5 +1,6 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {z} from 'zod';
+import {guardOrderStaff} from './staff-dispatch.js';
 import {permit} from './staff.js';
 import {configured,normalizeReceipt,saveReceipt,readReceipt} from './receipts.js';
 const sha=value=>createHash('sha256').update(value).digest('hex');
@@ -21,6 +22,7 @@ export function mountPayments(api,db){
  const row=(await db.query('SELECT receipt_key FROM payments WHERE order_id=$1',[id])).rows[0];
  if(!row?.receipt_key)fail(404,'missing_receipt');
  const bytes=await readReceipt(row.receipt_key);if(!bytes)fail(503,'storage_unavailable');
+ if(req.query.view==='inline')return res.json({image:Buffer.from(bytes).toString('base64')});
  res.set('Content-Type','image/jpeg').send(bytes);
  });
  api.post('/orders/:id/payment/:action',async(req,res)=>{
@@ -41,6 +43,7 @@ export function mountPayments(api,db){
  if(!clickEnabled())fail(503,'click_unavailable');
  const data=z.object({key:z.uuid(),amount:z.number().int(),confirmed:z.literal(true)}).strict().parse(req.body);
  if(p.status!=='awaiting_stock'||p.order_status!=='new'||Number(p.amount)!==data.amount)fail(409,'stock_or_total');
+ await guardOrderStaff(tx,id,req,'accepted');
  status='awaiting_receipt';
  await tx.query("UPDATE orders SET status='accepted' WHERE id=$1",[id]);
  await tx.query("INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,'accepted')",[id,req.actor]);

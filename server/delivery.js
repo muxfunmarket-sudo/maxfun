@@ -141,7 +141,7 @@ export function mountDeliveryStaff(api,db,notifyOffer){
   res.json(driverSummary(row));
  });
  api.post('/staff/orders/:id/delivery/offer',async(req,res)=>{
-  if(!['owner','operator'].includes(req.session?.role))fail(403,'forbidden');
+  if(!['owner','employee','operator'].includes(req.session?.role))fail(403,'forbidden');
   const id=uuid(req.params.id);
   const {offer,drivers,created}=await db.transaction(async tx=>{
    const o=await lockOrder(tx,id),d=await lockDelivery(tx,id);
