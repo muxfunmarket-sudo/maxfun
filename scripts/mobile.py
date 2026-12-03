@@ -190,6 +190,43 @@ with sync_playwright() as pw:
     employee.get_by_role("button",name="Mahsulotni saqlash").click()
     employee.get_by_role("status").get_by_text("Mahsulot katalogga qo‘shildi.",exact=False).wait_for()
     assert employee.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    employee.get_by_label("Mahsulot nomi").fill("Coca-Cola QA")
+    employee.get_by_label("Toifa",exact=True).select_option("soft-drinks")
+    employee.get_by_label("Mahsulotning bir necha xili bormi?").check()
+    employee.get_by_label("Har bir variantga alohida rasm qo‘yaman").check()
+    for i,(size,price,pixel) in enumerate([("0.5 L","5000",b"abc"),("1 L","8000",b"xyz"),("1.5 L","11000",b"a12"),("2 L","13000",b"c34")]):
+        if i>=2: employee.get_by_role("button",name="Yana variant qo‘shish").click()
+        employee.get_by_label("Variant nomi yoki hajmi").nth(i).fill(size)
+        employee.get_by_label("Variant narxi (so‘m)").nth(i).fill(price)
+        employee.get_by_label("Variant rasmi",exact=True).nth(i).set_input_files({"name":"qa-variant.png","mimeType":"image/png","buffer":receipt(pixel)})
+        employee.get_by_role("img",name="Variant rasmi").nth(i).wait_for()
+    employee.get_by_role("button",name="Mahsulotni saqlash").click()
+    employee.get_by_role("status").get_by_text("Mahsulot katalogga qo‘shildi.",exact=False).wait_for()
+    buyer=browser.new_page(viewport={"width":360,"height":800})
+    buyer.goto(url)
+    buyer.get_by_placeholder("Mahsulot qidirish...").fill("Coca-Cola QA")
+    buyer.get_by_role("heading",name="Coca-Cola QA",exact=True).wait_for()
+    assert buyer.locator("article").count()==1
+    assert buyer.get_by_role("button",name="Savatga").count()==0
+    buyer.get_by_role("button",name="Hajm yoki turini tanlash").click()
+    assert buyer.get_by_role("group",name="Variantlar").get_by_role("button").count()==4
+    buyer.get_by_role("button",name="2 L",exact=False).click()
+    photo_2=buyer.get_by_role("img",name="Coca-Cola QA 2 L")
+    photo_2.wait_for()
+    photo_2_src=photo_2.get_attribute("src")
+    buyer.get_by_role("button",name="2 L ▾",exact=True).click()
+    buyer.get_by_role("button",name="1.5 L",exact=False).click()
+    assert buyer.get_by_role("img",name="Coca-Cola QA 1.5 L").get_attribute("src")!=photo_2_src
+    buyer.get_by_role("button",name="Savatga",exact=True).click()
+    buyer.get_by_role("button",name="Savat · 1").click()
+    buyer.get_by_role("heading",name="Coca-Cola QA · 1.5 L").wait_for()
+    buyer.get_by_label("Ism",exact=True).fill("QA VARIANT")
+    buyer.get_by_label("Telefon",exact=True).fill("+998000000000")
+    buyer.get_by_role("button",name="Tekshirish",exact=True).click()
+    assert "11 000" in buyer.get_by_text("Jami",exact=False).inner_text().replace("\u00a0"," ")
+    buyer.get_by_role("button",name="Buyurtmani tasdiqlash").click()
+    buyer.get_by_role("heading",name="Yangi",exact=True).wait_for()
+    print("PASS one catalog card, four real variants and separate photos, exact variant checkout")
     employee_id=appointed.json()["id"]
     assert operator.request.post(url+"/api/v1/staff/employees/"+employee_id+"/revoke",data={"confirm":True}).ok
     assert employee.request.get(url+"/api/v1/staff/orders").status==401

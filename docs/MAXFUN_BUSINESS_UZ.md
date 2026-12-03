@@ -8,3 +8,9 @@
 6. Alohida APK fayli faqat ruxsatli akkauntning botdagi shaxsiy chatiga yuboriladi. Faylni biror yo‘l bilan olgan odam ham ruxsatsiz kira olmaydi. Doimiy imzo kaliti sozlanmaganda Android yangilash o‘rniga oldingi **MAXFUN Business** sinov ilovasini o‘chirib, qayta o‘rnatishni so‘rashi mumkin. Mijoz APK’sini o‘chirish kerak emas.
 
 `OWNER_TELEGRAM_ID` Railway servisida birinchi bog‘lash uchun. U mavjud egani boshqa akkauntga jimgina almashtirmaydi. Xodimlarga umumiy parol berilmaydi. Yopiq guruhga buyurtma ham kerak bo‘lsa, [Telegram yetkazish qo‘llanmasi](TELEGRAM_DELIVERY_UZ.md) bo‘yicha ulash mumkin.
+
+## Bir mahsulot, bir nechta hajm yoki tur
+
+Masalan, **Coca-Cola** nomini bir marta yozing. Toifani tanlab, **Mahsulotning bir necha xili bormi?**ni belgilang. Har bir qatorga hajm (0.5 L, 1 L, 1.5 L, 2 L), narx va kerak bo‘lsa shtrix-kodni kiriting. **Har bir variantga alohida rasm qo‘yaman**ni belgilang yoki hammasi uchun bitta rasm ishlating. Bitta tovar uchun 2–8 variantni birga saqlash mumkin.
+
+Mijoz katalogda bitta kartochkani ko‘radi, keyin hajm yoki turini tanlaydi. Buyurtmada variant nomi va aynan uning narxi saqlanadi. Bir xil nom, takrorlangan variant va ishlatilgan shtrix-koddan yangi takroriy yozuv yaratib bo‘lmaydi. Eski mijoz APK avvalgi ro‘yxat ko‘rinishida, yangisi bitta kartochka bilan ishlaydi.

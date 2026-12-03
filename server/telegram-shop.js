@@ -1,5 +1,6 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {calculateOrder,placeOrder} from './order-core.js';
+import {listPublicProducts} from './catalog.js';
 import {ownPhone} from './android-link.js';
 
 const ID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -34,14 +35,13 @@ async function save(tx,id,d,update){
  [id,d.request_key,d.actor,d.revision,d.phase,JSON.stringify(d.items),markup(d.shipping),markup(d.quote),d.placed_order,update]);
 }
 async function find(tx,q,c){
- const select='SELECT id,name_uz,name_ru,price FROM products WHERE available=true AND sample=false AND archived_at IS NULL';
- if(c)return (await tx.query(select+' AND category=$1 ORDER BY sku LIMIT 8',[c])).rows;
- const words=tidy(q,70).toLowerCase().replace(/[’‘ʻʼ`]/g,"'").split(/\s/).filter(Boolean).slice(0,5);
- const translated=words.map(w=>'%'+w.replace(/[!%_]/g,'!$&')+'%');
- return (await tx.query(select+` AND NOT EXISTS (
- SELECT 1 FROM unnest($1::text[]) AS t(word)
- WHERE NOT (translate(lower(name_uz),'’‘ʻʼ'||chr(96),chr(39)||chr(39)||chr(39)||chr(39)||chr(39)) LIKE t.word ESCAPE '!' OR lower(name_ru) LIKE t.word ESCAPE '!' OR lower(sku) LIKE t.word ESCAPE '!')
- ) ORDER BY sku LIMIT 8`,[translated])).rows;
+ return (await listPublicProducts(tx,{q:tidy(q,70),category:c,availableOnly:true})).slice(0,8);
+}
+async function variants(tx,c,d,id){
+ const group=(await tx.query('SELECT name_uz,name_ru FROM product_groups WHERE id=$1',[id])).rows[0];
+ const rows=group?(await tx.query('SELECT id,variant_label,price FROM products WHERE group_id=$1 AND archived_at IS NULL AND available AND NOT sample ORDER BY variant_position,id LIMIT 8',[id])).rows:[];
+ const text=rows.length?label(c,group)+': '+say(c,'hajm yoki turini tanlang.','выберите объём или вид.'):say(c,'Bu mahsulot variantlari hozir sotuvda yo‘q.','Варианты этого товара сейчас недоступны.');
+ return [text,keyboard([...rows.map(v=>[btn(c,d,'add',tidy(v.variant_label,45)+' · '+money(c,v.price),tidy(v.variant_label,45)+' · '+money(c,v.price),v.id)]),[cartButton(c,d),btn(c,d,'search','Qidirish','Поиск')]])];
 }
 async function cart(tx,c,d){
  const rows=[[btn(c,d,'search','Mahsulot qidirish','Поиск товара'),btn(c,d,'categories','Toifalar','Категории')]];
@@ -60,8 +60,8 @@ async function cart(tx,c,d){
  return [list.join('\n'),keyboard(rows)];
 }
 function results(c,d,rows){
- return [rows.length?say(c,'Savatga qo‘shish uchun mahsulotni bosing.','Нажмите на товар, чтобы добавить в корзину.'):say(c,'Sotuvda bunday mahsulot topilmadi.','Нет товаров в продаже по этому запросу.'),
- keyboard([...rows.map(p=>[btn(c,d,'add',label(c,p)+' · '+money(c,p.price),label(c,p)+' · '+money(c,p.price),p.id)]),[cartButton(c,d),btn(c,d,'search','Qidirish','Поиск')]])];
+ return [rows.length?say(c,'Mahsulotni tanlang. Bir necha xil bo‘lsa, keyin variantni tanlaysiz.','Выберите товар, затем вариант, если их несколько.'):say(c,'Sotuvda bunday mahsulot topilmadi.','Нет товаров в продаже по этому запросу.'),
+ keyboard([...rows.map(p=>p.variants?.length?[btn(c,d,'var',label(c,p)+' · '+say(c,'Variantlar','Варианты'),label(c,p)+' · '+say(c,'Variantlar','Варианты'),p.id)]:[btn(c,d,'add',label(c,p)+' · '+money(c,p.price),label(c,p)+' · '+money(c,p.price),p.id)]),[cartButton(c,d),btn(c,d,'search','Qidirish','Поиск')]])];
 }
 const returnLabel=c=>say(c,'Savatga qaytish','Вернуться в корзину');
 const phonePrompt=c=>[say(c,'Buyurtma uchun o‘z raqamingizni tugma orqali yuboring. Faqat o‘zingizning raqamingiz qabul qilinadi.','Отправьте свой номер кнопкой. Подтвердить можно только собственный номер.'),
@@ -135,7 +135,7 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
  }
  bot.command('shop',safe(menu));
  bot.action('shop:menu',safe(async(c,id)=>{await c.answerCbQuery().catch(()=>{});return menu(c,id)}));
- bot.action(/^s:([0-9a-f]{12}):(cart|new|search|categories|category|add|remove|ship|pickup|delivery|confirm)(?::([0-9a-z-]{1,36}))?$/,safe(async(c,id)=>{
+ bot.action(/^s:([0-9a-f]{12}):(cart|new|search|categories|category|var|add|remove|ship|pickup|delivery|confirm)(?::([0-9a-z-]{1,36}))?$/,safe(async(c,id)=>{
   await c.answerCbQuery().catch(()=>{});
   return run(c,id,async(tx,d)=>{
    const [,version,op,key]=c.match;
@@ -175,6 +175,7 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
    if(op==='search'){d.phase='search';return {reply:[say(c,'Mahsulot nomi yoki SKU kodini yozing.','Введите название товара или артикул.'),keyboard([[cartButton(c,d)]])],clear:wasKeyboard};}
    if(op==='categories')return {reply:[say(c,'Toifani tanlang.','Выберите категорию.'),keyboard([...Object.entries(categories).map(([id,v])=>[btn(c,d,'category',...v,id)]),[cartButton(c,d)]])],clear:wasKeyboard};
    if(op==='category'&&Object.hasOwn(categories,key))return {reply:results(c,d,await find(tx,null,key))};
+   if(op==='var'&&ID.test(key))return {reply:await variants(tx,c,d,key),clear:wasKeyboard};
    if((op==='add'||op==='remove')&&ID.test(key)){
     const item=d.items.find(i=>i.id===key);
     if(op==='remove'&&item){item.quantity--;if(!item.quantity)d.items=d.items.filter(i=>i.id!==key);}

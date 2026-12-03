@@ -1,3 +1,4 @@
+import {createCatalogProduct} from '../catalog.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -7,7 +8,7 @@ import {mountTelegramShop} from '../telegram-shop.js';
 test('Telegram chat verifies own phone, hides sample items, and confirms the latest total exactly once',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','006_catalog_sections.sql','007_on_request_catalog.sql','010_delivery.sql','011_telegram_shop.sql','015_catalog_archive.sql']){
+ for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','004_product_photos.sql','005_android_link.sql','006_catalog_sections.sql','007_on_request_catalog.sql','010_delivery.sql','011_telegram_shop.sql','015_catalog_archive.sql','016_catalog_barcodes.sql','019_product_variants.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+f,import.meta.url),'utf8'));
  }
  await db.exec(`INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available,sample) VALUES
@@ -94,5 +95,20 @@ test('Telegram chat verifies own phone, hides sample items, and confirms the lat
  await callback(button('confirm'));
  assert.equal(await count(),3);
  assert.equal(Number((await db.query('SELECT count(*) FROM deliveries')).rows[0].count),2);
+
+ const family=await createCatalogProduct(db,{name:'QA Cola',category:'soft-drinks',variants:[{label:'0.5 L',price:5000},{label:'1 L',price:8000}]});
+ assert.equal(family.code,201);
+ await callback(button('new'));
+ await callback(button('search'));
+ await db.exec("UPDATE telegram_shop_drafts SET updated_at=now()-interval '2 seconds'");
+ await events.get('text')(context({message:{text:'QA Cola'}}),()=>passed++);
+ const choices=replies.at(-1)[1].reply_markup.inline_keyboard.flat();
+ assert.equal(choices.filter(x=>x.text.includes('QA Cola')).length,1);
+ await callback(button('var'));
+ assert.match(JSON.stringify(replies.at(-1)),/0.5 L/);
+ const large=replies.at(-1)[1].reply_markup.inline_keyboard.flat().find(b=>b.text.startsWith('1 L')).callback_data;
+ await callback(large);
+ assert.match(replies.at(-1)[0],/QA Cola · 1 L/);
+ assert.match(replies.at(-1)[0],/8\s000/);
 
 });

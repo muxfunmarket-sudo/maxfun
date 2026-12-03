@@ -9,7 +9,7 @@ import {mountTelegram,verifyInitData} from './telegram.js';
 import {mountAndroidLink} from './android-link.js';
 import {mountAppUpdate} from './app-update.js';
 import {mountSubstitutions,getOrderProposals,hasPendingSubstitution,supersedePendingSubstitutions} from './substitutions.js';
-import {mountCatalog,mountPublicProductPhotos,productCategory} from './catalog.js';
+import {mountCatalog,mountPublicProductPhotos,listPublicProducts,productCategory} from './catalog.js';
 import express from 'express';
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {z} from 'zod';
@@ -30,7 +30,11 @@ app.use((req,res,next)=>{
   next();
 });
 app.use('/api/v1/orders/:id/payment/receipt',express.json({limit:'1450kb'}));
-app.use(express.json({limit:'600kb'}));
+const normalJson=express.json({limit:'600kb'});
+app.use((req,res,next)=>{
+ if(req.method==='POST'&&/^\/api\/v1\/staff\/catalog\/products\/?$/i.test(req.path))return next();
+ return normalJson(req,res,next);
+});
 app.get('/health',(_,res)=>res.json({ok:true}));
 app.get('/ready',async(_,res)=>{await db.query('SELECT 1');res.json({ok:true})});
 const api=express.Router();app.use('/api/v1',api);
@@ -64,7 +68,15 @@ api.get('/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
  const category=productCategory.optional().parse(req.query.category);
- res.json((await db.query("SELECT p.id,p.sku,p.name_uz,p.name_ru,p.price,p.category,p.sample,p.available, CASE WHEN p.available AND NOT p.sample THEN 999 ELSE 0 END AS stock, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE p.archived_at IS NULL AND (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2 OR p.barcode=upper(trim($2))) AND ($4::text IS NULL OR category=$4) ORDER BY sample,sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset,category??null])).rows);
+ // Small compatibility window for installed APK 1.0.5 and earlier: send real purchasable IDs.
+ if(req.query.grouped==='1')return res.json(await listPublicProducts(db,{q,offset,category:category??null}));
+ const rows=(await db.query(`SELECT p.id,p.sku,p.name_uz,p.name_ru,p.price,p.category,p.sample,p.available,
+ CASE WHEN p.available AND NOT p.sample THEN 999 ELSE 0 END AS stock,
+ (g.shared_jpeg_base64 IS NOT NULL OR EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id)) AS has_photo
+ FROM products p LEFT JOIN product_groups g ON g.id=p.group_id WHERE p.archived_at IS NULL
+ AND (p.name_uz ILIKE $1 OR p.name_ru ILIKE $1 OR p.sku=$2 OR p.barcode=upper(trim($2)))
+ AND ($4::text IS NULL OR p.category=$4) ORDER BY p.sample,p.sku LIMIT 24 OFFSET $3`,['%'+q+'%',q,offset,category??null])).rows;
+ res.json(rows);
 });
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
 api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});
@@ -73,6 +85,7 @@ api.use('/staff/catalog',(req,res,next)=>{permit(req,req.method==='POST'&&req.pa
 api.use('/staff/orders',(req,res,next)=>{permit(req,'orders');next()});
 mountEmployees(api,db);
 mountPayments(api,db);
+api.post('/staff/catalog/products',express.json({limit:'3400kb'}));
 mountCatalog(api,db);
 mountSubstitutions(api,db);
 mountDeliveryStaff(api,db,telegram?.notifyOffer);

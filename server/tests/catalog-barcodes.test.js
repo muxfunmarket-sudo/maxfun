@@ -9,14 +9,15 @@ import {mountCatalog} from '../catalog.js';
 test('optional barcode is normalized, unique per active catalog, and retains archived identities',async t=>{
  const db=new PGlite();
  const folder=new URL('../../database/migrations/',import.meta.url);
- for(const path of (await readdir(folder)).sort().filter(n=>Number(n.slice(0,3))<=16))await db.exec(await readFile(new URL(path,folder),'utf8'));
+ for(const path of (await readdir(folder)).sort().filter(n=>Number(n.slice(0,3))<=19))await db.exec(await readFile(new URL(path,folder),'utf8'));
  const app=express();app.use(express.json());mountCatalog(app,db);
  app.use((err,req,res,next)=>res.status(err?.name==='ZodError'?400:500).json({error:'invalid_request'}));
  const server=app.listen(0,'127.0.0.1');
  t.after(async()=>{await new Promise(r=>server.close(r));await db.close()});
  await once(server,'listening');
  const base='http://127.0.0.1:'+server.address().port+'/staff/catalog/products';
- const create=(data)=>fetch(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Sinov yogurt',price:8000,category:'dairy',...data})});
+ let counter=0;
+ const create=(data)=>fetch(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Sinov yogurt '+(++counter),price:8000,category:'dairy',...data})});
 
  const first=await create({barcode:' 0012345678905 '});assert.equal(first.status,201);
  const a=await first.json();assert.equal(a.barcode,'0012345678905');assert.match(a.sku,/^MF-/);

@@ -62,3 +62,14 @@ button:not(:disabled):focus-visible,input:focus-visible,select:focus-visible{out
 .staff-welcome p{max-width:52ch;color:#664b3b}
 .staff-primary-link{display:inline-flex;align-items:center;min-height:48px;padding:10px 16px;background:#ff9c43;color:#311b10;text-decoration:none;font-weight:700;border-radius:14px}
 .staff-emergency{margin:16px 0 0}.staff-emergency summary{cursor:pointer;color:#5a3b26}
+.variant-card .variant-toggle{margin-top:8px;background:#fff0df;padding:8px;font-size:14px;border:1px solid #e8c8ac}
+.variant-options{display:grid;gap:5px;margin-top:7px}
+.variant-options button{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;background:white;border:1px solid #e8c8ac;padding:6px 8px}
+.variant-options button[aria-pressed=true]{background:#ffdbc3}
+.variant-options button small{font-weight:700}
+.variant-entry{border:1px solid var(--edge);border-radius:15px;padding:12px;margin:10px 0;min-width:0}
+.variant-entry legend{font-weight:700}
+.variant-entry .variant-entry-remove{background:#fff0e0;margin-top:6px}
+.variant-check{display:flex;gap:8px;align-items:center}
+.variant-check input{width:20px;min-height:20px}
+.variant-card h2 .variant-title{width:100%;min-height:48px;padding:0;text-align:start;color:inherit;background:transparent;border-radius:6px;font:inherit}

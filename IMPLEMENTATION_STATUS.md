@@ -29,3 +29,5 @@ Increment 2 verification: six Node tests passed against a fresh standalone Postg
 - Migration 017 introduces one employee grant for working orders and adding products. Only the owner appoints or revokes. Staff Mini App validates signed Telegram launch data; staff Android exchanges a verified Telegram pairing for a separate revocable staff session.
 - Migration 018 stores the independently assembled staff APK privately for authorized Telegram delivery. CI verifies package identity and sends the APK over a narrow GitHub OIDC-authenticated upload. Stable signing credentials and physical Android test remain separate verification.
 - See [phone owner guide](docs/MAXFUN_BUSINESS_UZ.md) and [catalog reset notes](docs/CATALOG_ARCHIVE_UZ.md).
+
+- Migration 019 groups 2–8 purchasable variants under one catalog card. Each option keeps its own price, product ID and optional barcode. Staff can provide a shared photo or separate images; the exact option is used by Web, Mini App, Android and Telegram chat checkout. Older installed APKs use the compatible flat catalog API until updated.

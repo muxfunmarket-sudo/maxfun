@@ -1,29 +1,16 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {request as api} from './native';
+import {VariantEntry,newVariant,type EditableVariant} from './VariantEntry';
 import {normalizeProductCode,ProductCodeScanner} from './ProductCodeScanner';
 
-export async function preparePhoto(file:File){
- if(file.size>15*1024*1024)throw Error('photo_size');
- const url=URL.createObjectURL(file);
- try{
-  const image=new Image();image.src=url;await image.decode();
-  const scale=Math.min(1,900/Math.max(image.naturalWidth,image.naturalHeight));
-  const canvas=document.createElement('canvas');
-  canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
-  canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
-  const ctx=canvas.getContext('2d');if(!ctx)throw Error('photo_invalid');
-  ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
-  for(const quality of [.82,.68,.53]){
-   const jpeg=canvas.toDataURL('image/jpeg',quality);
-   if(jpeg.length<=400000)return jpeg;
-  }
-  throw Error('photo_size');
- }finally{URL.revokeObjectURL(url)}
-}
+import {preparePhoto} from './preparePhoto';
+export {preparePhoto} from './preparePhoto';
 
 export function QuickProduct({ru,category='other',categoryControl}:{ru:boolean,category?:string,categoryControl?:React.ReactNode}){
  const t=(uz:string,rus:string)=>ru?rus:uz;
  const [name,N]=useState(''),[price,P]=useState(''),[barcode,C]=useState(''),[photo,I]=useState(''),[note,M]=useState(''),[error,E]=useState(''),[busy,B]=useState(false),[processing,J]=useState(false);
+ const [multi,V]=useState(false),[separate,X]=useState(false),[variants,W]=useState<EditableVariant[]>(()=>[newVariant(),newVariant()]),[scanKey,SK]=useState(''),[variantProcessing,VP]=useState(0);
+ const pending=processing||variantProcessing>0;
  const fileInput=useRef<HTMLInputElement>(null),cameraInput=useRef<HTMLInputElement>(null),selection=useRef(0),saving=useRef(false);
  useEffect(()=>()=>{selection.current++},[]);
  async function choose(file?:File){
@@ -34,32 +21,48 @@ export function QuickProduct({ru,category='other',categoryControl}:{ru:boolean,c
   finally{if(seq===selection.current)J(false)}
  }
  async function save(){
-  if(saving.current||processing)return;
+  if(saving.current||pending)return;
   const code=barcode.trim()?normalizeProductCode(barcode):null;
-  if(barcode.trim()&&!code){E(t('Kodda faqat harf, raqam, nuqta, chiziq yoki pastki chiziq ishlating.','В коде используйте только буквы, цифры, точку, дефис или подчёркивание.'));return}
+  const invalidCode=multi?variants.some(v=>v.barcode.trim()&&!normalizeProductCode(v.barcode)):barcode.trim()&&!code;
+  if(invalidCode){E(t('Kodda faqat harf, raqam, nuqta, chiziq yoki pastki chiziq ishlating.','В коде используйте только буквы, цифры, точку, дефис или подчёркивание.'));return}
   saving.current=true;B(true);E('');M('');
   try{
-   await api('staff/catalog/products',{name,price:Number(price),category,...(code?{barcode:code}:{}),...(photo?{image:photo.split(',')[1]}:{})});
+   const shared=photo&&(!multi||!separate)?{image:photo.split(',')[1]}:{};
+   const group=multi?{variants:variants.map(v=>({label:v.label,price:Number(v.price),...(v.barcode.trim()?{barcode:normalizeProductCode(v.barcode)}:{}),...(separate&&v.photo?{image:v.photo.split(',')[1]}:{})}))}:{price:Number(price),...(code?{barcode:code}:{})};
+   await api('staff/catalog/products',{name,category,...shared,...group});
    M(t('Mahsulot katalogga qo‘shildi. Buyurtmani do‘kon tasdiqlaydi.','Товар добавлен в каталог. Заказ подтверждает магазин.'));
-   N('');P('');C('');I('');if(fileInput.current)fileInput.current.value='';if(cameraInput.current)cameraInput.current.value='';
+   N('');P('');C('');I('');V(false);X(false);SK('');W([newVariant(),newVariant()]);if(fileInput.current)fileInput.current.value='';if(cameraInput.current)cameraInput.current.value='';
   }catch(e){E(e instanceof Error&&e.message==='invalid_photo'?t('Rasmni qabul qilmadi. Boshqa rasm tanla.','Фото не принято. Выберите другое.'):
-    e instanceof Error&&e.message==='duplicate_barcode'?t('Bu kod boshqa faol mahsulotga biriktirilgan.','Этот код уже привязан к другому активному товару.'):t('Saqlanmadi. Nom, narx va internetni tekshir.','Не удалось сохранить. Проверьте название, цену и интернет.'))}
+    e instanceof Error&&e.message==='duplicate_barcode'?t('Bu kod faol mahsulotda yoki boshqa variantda band.','Этот код занят активным товаром или вариантом.'):
+    e instanceof Error&&e.message==='duplicate_name'?t('Bu nomdagi mahsulot katalogda bor. Shu nom bilan yana mahsulot ochmang.','Товар с таким названием уже есть. Не создавайте дубликат.'):
+    e instanceof Error&&e.message==='duplicate_variant'?t('Variantlar nomi bir xil. Har biriga alohida hajm yoki tur yozing.','Названия вариантов совпадают. Укажите для каждого свой объём или вид.'):t('Saqlanmadi. Nom, narx va internetni tekshir.','Не удалось сохранить. Проверьте название, цену и интернет.'))}
   finally{saving.current=false;B(false)}
  }
  return <section aria-labelledby="quick-product-title"><h2 id="quick-product-title">{t('Yangi mahsulot','Новый товар')}</h2>
  <form onSubmit={e=>{e.preventDefault();void save()}}>
  <label>{t('Mahsulot nomi','Название товара')}<input required maxLength={160} value={name} onChange={e=>N(e.target.value)} disabled={busy}/></label>
- <label>{t('Narxi (so‘m)','Цена (сум)')}<input required type="number" inputMode="numeric" min={1} max={100000000} step={1} value={price} onChange={e=>P(e.target.value)} disabled={busy}/></label>
- <fieldset><legend>{t('Mahsulot rasmi','Фото товара')}</legend>
+ {categoryControl}
+ <label className="variant-check"><input type="checkbox" checked={multi} disabled={busy||pending} onChange={e=>{V(e.target.checked);SK('')}}/>{t('Mahsulotning bir necha xili bormi?','У товара несколько вариантов?')}</label>
+ {multi&&<label className="variant-check"><input type="checkbox" checked={separate} disabled={busy||pending} onChange={e=>X(e.target.checked)}/>{t('Har bir variantga alohida rasm qo‘yaman','Добавлю отдельное фото каждого варианта')}</label>}
+ {!multi&&<label>{t('Narxi (so‘m)','Цена (сум)')}<input required type="number" inputMode="numeric" min={1} max={100000000} step={1} value={price} onChange={e=>P(e.target.value)} disabled={busy}/></label>}
+ {(!multi||!separate)&&<fieldset><legend>{t('Mahsulot rasmi','Фото товара')}</legend>
  <button type="button" disabled={busy||processing} onClick={()=>cameraInput.current?.click()}>{t('Rasmga olish','Сделать фото')}</button>
  <input ref={cameraInput} hidden type="file" accept="image/*" capture="environment" aria-label={t('Kamera orqali mahsulot rasmi','Фото товара с камеры')} onChange={e=>void choose(e.currentTarget.files?.[0])}/>
  <label>{t('Rasm','Фото')}<input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>void choose(e.currentTarget.files?.[0])} disabled={busy}/></label>
  {photo&&<div><img className="quick-product-preview" src={photo} alt={t('Tanlangan mahsulot rasmi','Выбранное фото товара')}/><button type="button" disabled={busy} onClick={()=>{if(fileInput.current)fileInput.current.value='';if(cameraInput.current)cameraInput.current.value='';void choose()}}>{t('Rasmni olib tashlash','Убрать фото')}</button></div>}
- </fieldset>
+ </fieldset>}
+ {multi?<section aria-label={t('Mahsulot variantlari','Варианты товара')}>
+ <p>{t('Kamida ikki xil kiriting. Har birining narxi alohida.','Укажите минимум два варианта. У каждого своя цена.')}</p>
+ {variants.map((v,index)=><VariantEntry key={v.key} value={v} index={index} ru={ru}
+   update={part=>W(prev=>prev.map(item=>item.key===v.key?{...item,...part}:item))}
+   remove={variants.length>2?()=>{SK('');W(prev=>prev.filter(item=>item.key!==v.key))}:undefined}
+   blocked={busy||pending} separate={separate} busy={state=>VP(n=>Math.max(0,n+(state?1:-1)))}
+   showScanner={scanKey===v.key} scan={()=>SK(scanKey===v.key?'':v.key)}/>)}
+ <button type="button" disabled={busy||pending||variants.length>=8} onClick={()=>W([...variants,newVariant()])}>{t('Yana variant qo‘shish','Добавить ещё вариант')}</button>
+ </section>:<>
  <label>{t('Shtrix-kod yoki QR kodi (ixtiyoriy)','Штрихкод или QR-код (необязательно)')}<input maxLength={160} autoCapitalize="characters" spellCheck={false} value={barcode} onChange={e=>C(e.target.value)} disabled={busy}/></label>
- <ProductCodeScanner ru={ru} disabled={busy} onCode={C}/>
- {categoryControl}
- <button type="submit" disabled={busy||processing}>{busy?t('Saqlanmoqda…','Сохраняем…'):processing?t('Rasm tayyorlanmoqda…','Готовим фото…'):t('Mahsulotni saqlash','Сохранить товар')}</button>
+ <ProductCodeScanner ru={ru} disabled={busy} onCode={C}/></>}
+ <button type="submit" disabled={busy||pending}>{busy?t('Saqlanmoqda…','Сохраняем…'):pending?t('Rasm tayyorlanmoqda…','Готовим фото…'):t('Mahsulotni saqlash','Сохранить товар')}</button>
  {note&&<p role="status">{note}</p>}{error&&<p role="alert">{error}</p>}
  </form></section>
 }
