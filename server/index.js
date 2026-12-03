@@ -1,4 +1,5 @@
 import {mountTelegram} from './telegram.js';
+import {mountAndroidLink} from './android-link.js';
 import {mountCatalog,mountPublicProductPhotos} from './catalog.js';
 import express from 'express';
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from 'node:crypto';
@@ -25,9 +26,10 @@ app.get('/health',(_,res)=>res.json({ok:true}));
 app.get('/ready',async(_,res)=>{await db.query('SELECT 1');res.json({ok:true})});
 const api=express.Router();app.use('/api/v1',api);
 api.use(async(req,res,next)=>{
- const token=/\bmaxfun=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
+ const bearer=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization||'')?.[1];
+ const token=bearer||/\bmaxfun=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
  req.actor=token?hash(token):null;
- req.session=req.actor?(await db.query('SELECT s.staff,s.telegram_id,s.employee_id,e.role FROM sessions s LEFT JOIN employees e ON e.id=s.employee_id WHERE s.digest=$1 AND s.expires>now() AND (NOT s.staff OR e.active)',[req.actor])).rows[0]:null;
+ req.session=req.actor?(await db.query('SELECT s.staff,s.telegram_id,s.employee_id,e.role,s.android_client FROM sessions s LEFT JOIN employees e ON e.id=s.employee_id WHERE s.digest=$1 AND s.expires>now() AND s.android_client=$2 AND (NOT s.staff OR e.active)',[req.actor,!!bearer])).rows[0]:null;
  next();
 });
 async function session(res,staff,telegramId=null,employeeId=null){
@@ -36,6 +38,7 @@ async function session(res,staff,telegramId=null,employeeId=null){
  res.cookie('maxfun',token,{httpOnly:true,secure:prod,sameSite:'strict',maxAge:604800000,path:'/'});
 }
 mountTelegram(api,db,session);
+mountAndroidLink(api,db);
 api.post('/session',async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
 const attempts=new Map();
 setInterval(()=>{for(const [key,item] of attempts)if(item.until<Date.now())attempts.delete(key)},60000).unref();

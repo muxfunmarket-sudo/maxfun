@@ -6,6 +6,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdir,mkdtemp} from 'node:fs/promises';
 import {openDatabase} from '../db.js';
+import {bindAndroidLink,approveAndroidLink,ownPhone} from '../android-link.js';
 import sharp from 'sharp';
 
 test('persisted cash pickup orders, atomic stock, authorization and staff transitions',async t=>{
@@ -66,6 +67,38 @@ test('persisted cash pickup orders, atomic stock, authorization and staff transi
  assert.equal(photo.status,200);
  assert.equal(photo.headers.get('content-type'),'image/jpeg');
  assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).format,'jpeg');
+ });
+ await t.test('Android pairing requires its proof, same Telegram account and own contact, and works once',async()=>{
+ const created=await req('auth/android/link',{});
+ assert.equal(created.status,201);
+ const {code,proof,confirmation}=await created.json();
+ assert.match(confirmation,/^\d{6}$/);
+ assert.equal((await (await req('auth/android/poll',{code,proof})).json()).status,'waiting');
+ assert.equal((await (await req('auth/android/poll',{code,proof:'0'.repeat(64)})).json()).status,'expired');
+ assert.equal(ownPhone(141,{user_id:142,phone_number:'+998901234567'}),null);
+ assert.equal(ownPhone(141,{user_id:141,phone_number:'+998 90 123 45 67'}),'+998901234567');
+ await stop();
+ const linkDb=await openDatabase();
+ try{
+  await linkDb.query('INSERT INTO telegram_customers(id) VALUES (141),(142)');
+  assert.equal((await bindAndroidLink(linkDb,code,'141')).confirmation,confirmation);
+  assert.equal(await bindAndroidLink(linkDb,code,'142'),null);
+  assert.equal(await approveAndroidLink(linkDb,code,'141'),false);
+  await linkDb.query("UPDATE telegram_customers SET phone='+998901234567' WHERE id=141");
+  assert.equal(await approveAndroidLink(linkDb,code,'142'),false);
+  assert.equal(await approveAndroidLink(linkDb,code,'141'),true);
+ }finally{await linkDb.close()}
+ await start();
+ const competing=await Promise.all([req('auth/android/poll',{code,proof}),req('auth/android/poll',{code,proof})]);
+ const results=await Promise.all(competing.map(x=>x.json()));
+ assert.deepEqual(results.map(x=>x.status).sort(),['expired','linked']);
+ const native=results.find(x=>x.status==='linked');
+ const header={Authorization:'Bearer '+native.token};
+ const status=await fetch(url+'auth/android/status',{headers:header});
+ assert.deepEqual(await status.json(),{linked:true,phone:'+998901234567'});
+ assert.equal((await fetch(url+'staff/orders',{headers:header})).status,403);
+ const cookieOnly=await req('auth/android/status',undefined,'maxfun='+native.token);
+ assert.equal((await cookieOnly.json()).linked,false);
  });
  await t.test('individual grants, revocation, CLICK review, rejection, replay and fulfillment gate',()=>paymentScenario({req,session,staff,a,b,payload}));
 });
