@@ -16,8 +16,9 @@ export function parseCatalog(text){
  seen.add(item.data.sku);return {id:randomUUID(),...item.data};
  });
 }
+export const productCategory=z.enum(['water','soft-drinks','meat','oils','chocolate','other']);
 const quickProduct=z.object({
- name:safe,price:z.number().int().min(1).max(100000000),
+ name:safe,price:z.number().int().min(1).max(100000000),category:productCategory.default('other'),
  stock:z.number().int().min(0).max(999999).default(0),
  image:z.string().min(4).max(400000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional(),
 }).strict();
@@ -39,11 +40,40 @@ export function mountPublicProductPhotos(api,db){
  if(!success)return res.sendStatus(404);
  const p=(await db.query('SELECT jpeg_base64 FROM product_photos WHERE product_id=$1',[id])).rows[0];
  if(!p)return res.sendStatus(404);
- res.set('Cache-Control','public, max-age=3600');
+ res.set('Cache-Control','public, max-age=60, must-revalidate');
  res.type('image/jpeg').send(Buffer.from(p.jpeg_base64,'base64'));
  });
 }
 export function mountCatalog(api,db){
+ api.get('/staff/catalog/products',async(req,res)=>{
+ const q=z.string().max(100).parse(req.query.q||'');
+ const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
+ res.json((await db.query(`SELECT id,name_uz,name_ru,price,stock,category,sample,sku FROM products
+ WHERE name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku ILIKE $1 ORDER BY sample,sku LIMIT 24 OFFSET $2`,['%'+q+'%',offset])).rows);
+ });
+ api.post('/staff/catalog/products/:id/update',async(req,res)=>{
+ const id=z.uuid().parse(req.params.id);
+ const v=z.object({
+ price:z.number().int().min(1).max(100000000),stock:z.number().int().min(0).max(999999),
+ expected_stock:z.number().int().min(0),category:productCategory,activate:z.boolean().optional(),
+ image:z.string().min(4).max(400000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional()
+ }).strict().parse(req.body);
+ let jpeg;
+ if(v.image){
+ try{jpeg=await compressProductPhoto(v.image)}catch{return res.status(400).json({error:'invalid_photo'})}
+ }
+ const result=await db.transaction(async tx=>{
+ const before=(await tx.query('SELECT stock,sample FROM products WHERE id=$1 FOR UPDATE',[id])).rows[0];
+ if(!before)return {code:404,error:'unknown_product'};
+ if(before.stock!==v.expected_stock)return {code:409,error:'stock_changed'};
+ if(before.sample&&v.stock>0&&!v.activate)return {code:400,error:'confirm_stock'};
+ const sample=before.sample&&!(v.activate&&v.stock>0);
+ await tx.query('UPDATE products SET price=$2,stock=$3,category=$4,sample=$5 WHERE id=$1',[id,v.price,v.stock,v.category,sample]);
+ if(jpeg)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2) ON CONFLICT(product_id) DO UPDATE SET jpeg_base64=EXCLUDED.jpeg_base64',[id,jpeg]);
+ return {code:200,product:{id,price:v.price,stock:v.stock,category:v.category,sample}};
+ });
+ res.status(result.code).json(result.product??{error:result.error});
+ });
  api.post('/staff/catalog/products',async(req,res)=>{
  const product=quickProduct.parse(req.body);
  let photo;
@@ -52,7 +82,7 @@ export function mountCatalog(api,db){
  }
  const id=randomUUID(),sku='MF-'+id;
  await db.transaction(async tx=>{
- await tx.query('INSERT INTO products(id,sku,name_uz,name_ru,price,stock) VALUES ($1,$2,$3,$3,$4,$5)',[id,sku,product.name,product.price,product.stock]);
+ await tx.query('INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category) VALUES ($1,$2,$3,$3,$4,$5,$6)',[id,sku,product.name,product.price,product.stock,product.category]);
  if(photo)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2)',[id,photo]);
  });
  res.status(201).json({id,sku,stock:product.stock});

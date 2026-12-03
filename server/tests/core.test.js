@@ -68,6 +68,21 @@ test('persisted cash pickup orders, atomic stock, authorization and staff transi
  assert.equal(photo.headers.get('content-type'),'image/jpeg');
  assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).format,'jpeg');
  });
+ await t.test('categories isolate samples and an operator cannot accidentally sell unconfirmed stock',async()=>{
+ const rows=await (await req('products?category=water')).json();
+ assert.equal(rows.length,11);
+ assert.ok(rows.every(p=>p.category==='water'&&p.sample&&p.stock===0));
+ const p=rows[0], item={id:p.id,quantity:1},path='staff/catalog/products/'+p.id+'/update';
+ assert.equal((await req('checkout/quote',{items:[item]},a)).status,409);
+ const v={price:5000,stock:4,expected_stock:0,category:'water'};
+ assert.equal((await req(path,{...v,activate:true},a)).status,403);
+ assert.equal((await req(path,v,staff)).status,400);
+ const active=await req(path,{...v,activate:true},staff);
+ assert.equal(active.status,200);
+ assert.equal((await active.json()).sample,false);
+ assert.equal((await req(path,{...v,activate:true},staff)).status,409);
+ assert.equal((await (await req('checkout/quote',{items:[item]},a)).json()).total,5000);
+ });
  await t.test('Android pairing requires its proof, same Telegram account and own contact, and works once',async()=>{
  const created=await req('auth/android/link',{});
  assert.equal(created.status,201);

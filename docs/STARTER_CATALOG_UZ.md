@@ -1,0 +1,5 @@
+# Boshlang‘ich katalog
+
+43 ta boshlang‘ich namuna: suv, gazli ichimliklar, kolbasa va sosiska, yog‘, shokolad. Bu sotuv reytingi yoki boshqa do‘konning to‘liq katalogi emas. Namuna uchun tanlangan ayrim hajmlar va taxminiy narxlar [Korzinka Farg‘ona ro‘yxati](https://www.korzinka.uz/catalog/special?id=265), [Korzinka umumiy ro‘yxati](https://www.korzinka.uz/catalog/special?id=111) va [Korzinka shokolad katalogi](https://api.korzinka.uz/upload/PDF/catalogues/%D0%BA%D0%B0%D1%82%D0%B0%D0%BB%D0%BE%D0%B31%D0%9D%D0%BE%D0%B2%D1%8B%D0%B9%D0%93%D0%BE%D0%B4.pdf#page=5) bilan solishtirildi. Manbalarda bo‘lmagan hajmlar va turdosh tovar narxlari taxmin. Hech biri Oltiariqdagi MAXFUN qoldig‘i sifatida tasdiqlanmagan.
+
+**Business → Mahsulotlarni boshqarish** bo‘limida mahsulotni qidiring, haqiqiy narxini va sotuvdagi donasini kiriting. Namuna bo‘lsa, sotuvga chiqarishni alohida tasdiqlang. Rangi va qadoq shakli chizilgan tasvirlar maxsus tayyorlangan illyustratsiyalar; ular ishlab chiqaruvchining asl fotosi emas. O‘zingiz olgan haqiqiy suratni shu yerda yuklab, illyustratsiyani almashtirishingiz mumkin.

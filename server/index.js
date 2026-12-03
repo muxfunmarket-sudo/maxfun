@@ -1,6 +1,6 @@
 import {mountTelegram} from './telegram.js';
 import {mountAndroidLink} from './android-link.js';
-import {mountCatalog,mountPublicProductPhotos} from './catalog.js';
+import {mountCatalog,mountPublicProductPhotos,productCategory} from './catalog.js';
 import express from 'express';
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {z} from 'zod';
@@ -50,7 +50,8 @@ mountPublicProductPhotos(api,db);
 api.get('/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
- res.json((await db.query("SELECT p.*, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2 ORDER BY sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset])).rows);
+ const category=productCategory.optional().parse(req.query.category);
+ res.json((await db.query("SELECT p.*, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2) AND ($4::text IS NULL OR category=$4) ORDER BY sample,sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset,category??null])).rows);
 });
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
 api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});
@@ -66,7 +67,7 @@ async function quote(tx,items,lock=false){
  const lines=[];
  for(const item of [...items].sort((a,b)=>a.id.localeCompare(b.id))){
   const p=(await tx.query('SELECT * FROM products WHERE id=$1'+(lock?' FOR UPDATE':''),[item.id])).rows[0];
-  if(!p||p.stock<item.quantity)fail(409,'stock_changed');
+  if(!p||p.sample||p.stock<item.quantity)fail(409,'stock_changed');
   lines.push({...item,name:p.name_uz,price:p.price});
  }
  return {lines,total:lines.reduce((s,i)=>s+i.price*i.quantity,0)};

@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {request as api} from './native';
 
-async function preparePhoto(file:File){
+export async function preparePhoto(file:File){
  if(file.size>15*1024*1024)throw Error('photo_size');
  const url=URL.createObjectURL(file);
  try{
@@ -20,7 +20,7 @@ async function preparePhoto(file:File){
  }finally{URL.revokeObjectURL(url)}
 }
 
-export function QuickProduct({ru}:{ru:boolean}){
+export function QuickProduct({ru,category='other',categoryControl}:{ru:boolean,category?:string,categoryControl?:React.ReactNode}){
  const t=(uz:string,rus:string)=>ru?rus:uz;
  const [name,N]=useState(''),[price,P]=useState(''),[stock,S]=useState(''),[photo,I]=useState(''),[note,M]=useState(''),[error,E]=useState(''),[busy,B]=useState(false),[processing,J]=useState(false);
  const fileInput=useRef<HTMLInputElement>(null),selection=useRef(0),saving=useRef(false);
@@ -36,7 +36,7 @@ export function QuickProduct({ru}:{ru:boolean}){
   if(saving.current||processing)return;
   saving.current=true;B(true);E('');M('');
   try{
-   await api('staff/catalog/products',{name,price:Number(price),stock:Number(stock||0),...(photo?{image:photo.split(',')[1]}:{})});
+   await api('staff/catalog/products',{name,price:Number(price),stock:Number(stock||0),category,...(photo?{image:photo.split(',')[1]}:{})});
    M(stock&&Number(stock)>0?t('Mahsulot katalogga qo‘shildi.','Товар добавлен в каталог.'):t('Mahsulot qo‘shildi. Qoldiq kiritilmagani uchun hozircha xarid qilib bo‘lmaydi.','Товар добавлен. Пока остаток не указан, купить его нельзя.'));
    N('');P('');S('');I('');if(fileInput.current)fileInput.current.value='';
   }catch(e){E(e instanceof Error&&e.message==='invalid_photo'?t('Rasmni qabul qilmadi. Boshqa rasm tanla.','Фото не принято. Выберите другое.'):t('Saqlanmadi. Nom, narx va internetni tekshir.','Не удалось сохранить. Проверьте название, цену и интернет.'))}
@@ -51,6 +51,7 @@ export function QuickProduct({ru}:{ru:boolean}){
  <details><summary>{t('Qoldiq (ixtiyoriy)','Остаток (необязательно)')}</summary>
  <label>{t('Necha dona sotuvga chiqaramiz?','Сколько штук в продаже?')}<input type="number" inputMode="numeric" min={0} max={999999} step={1} value={stock} onChange={e=>S(e.target.value)} disabled={busy}/></label>
  <p>{t('Bo‘sh qoldirsang, mahsulot katalogda ko‘rinadi, ammo sotuvga chiqmaydi.','Без остатка товар видно в каталоге, но его нельзя купить.')}</p></details>
+ {categoryControl}
  <button type="submit" disabled={busy||processing}>{busy?t('Saqlanmoqda…','Сохраняем…'):processing?t('Rasm tayyorlanmoqda…','Готовим фото…'):t('Mahsulotni saqlash','Сохранить товар')}</button>
  {note&&<p role="status">{note}</p>}{error&&<p role="alert">{error}</p>}
  </form></section>
