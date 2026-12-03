@@ -8,6 +8,10 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import java.security.MessageDigest;
 import android.net.Uri;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -117,6 +121,80 @@ public class MaxfunDevicePlugin extends Plugin {
         } catch (Exception ignored) { }
         call.resolve(result);
     }
+    private final Handler locationHandler = new Handler(Looper.getMainLooper());
+    private Runnable finishLocation;
+    private LocationListener activeLocationListener;
+
+    @PluginMethod public void getForegroundLocation(PluginCall call) {
+        if (getPermissionState("location") == PermissionState.GRANTED) {
+            locationPermissionResult(call);
+        } else {
+            requestPermissionForAlias("location", call, "locationPermissionResult");
+        }
+    }
+
+    @PermissionCallback private void locationPermissionResult(PluginCall call) {
+        if (getPermissionState("location") != PermissionState.GRANTED) {
+            call.reject("location_permission_denied");
+            return;
+        }
+        locationHandler.post(() -> locateOnce(call));
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private void locateOnce(PluginCall call) {
+        if (finishLocation != null) finishLocation.run();
+        if (!getActivity().getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) { call.reject("location_unavailable"); return; }
+        LocationManager manager = getContext().getSystemService(LocationManager.class);
+        if (manager == null) { call.reject("location_unavailable"); return; }
+        LocationListener listener = new LocationListener() {
+            @Override public void onLocationChanged(android.location.Location point) {
+                if (activeLocationListener != this) return;
+                cleanUpLocation(manager, this);
+                JSObject result = new JSObject();
+                result.put("lat", point.getLatitude());
+                result.put("lng", point.getLongitude());
+                call.resolve(result);
+            }
+            @Override public void onProviderEnabled(String provider) {}
+            @Override public void onProviderDisabled(String provider) {}
+            @Override public void onStatusChanged(String provider, int status, android.os.Bundle extras) {}
+        };
+        try {
+            // Network and fused providers can work with approximate foreground permission.
+            boolean requested = false;
+            for (String provider : new String[]{"fused", LocationManager.NETWORK_PROVIDER}) {
+                if (!manager.isProviderEnabled(provider)) continue;
+                try {
+                    manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper());
+                    requested = true;
+                } catch (IllegalArgumentException | SecurityException ignored) {}
+            }
+            if (!requested) { call.reject("location_unavailable"); return; }
+            activeLocationListener = listener;
+            finishLocation = () -> {
+                cleanUpLocation(manager, listener);
+                call.reject("location_unavailable");
+            };
+            locationHandler.postDelayed(finishLocation, 10000L);
+        } catch (RuntimeException ignored) {
+            cleanUpLocation(manager, listener);
+            call.reject("location_unavailable");
+        }
+    }
+
+    private void cleanUpLocation(LocationManager manager, LocationListener listener) {
+        if (finishLocation != null) locationHandler.removeCallbacks(finishLocation);
+        finishLocation = null;
+        activeLocationListener = null;
+        try { manager.removeUpdates(listener); } catch (RuntimeException ignored) {}
+    }
+
+    @Override protected void handleOnPause() {
+        if (finishLocation != null) finishLocation.run();
+        super.handleOnPause();
+    }
+
     @PluginMethod public void requestOptional(PluginCall call) {
         String kind = call.getString("kind", "");
         if (!kind.equals("notifications") && !kind.equals("location")) { call.reject("unknown_permission"); return; }

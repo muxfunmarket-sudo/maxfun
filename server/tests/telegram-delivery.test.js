@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mountTelegramDelivery,taxiAssigned,taxiOffer} from '../telegram-delivery.js';
+
+const orderId='a539b944-355f-49a3-b1f3-8f801b47f902';
+const order={order_id:orderId,fee:7000,status:'assigned',name:'Synthetic Customer',phone:'+998701111111',address:'Synthetic destination',lat:40.441238,lng:71.498726,store_address:'Synthetic store',store_lat:40.389754,store_lng:71.477547,total:57000};
+function harness(overrides={}){
+ const commands=new Map(),actions=new Map(),sent=[],replies=[];
+ const bot={command:(p,h)=>commands.set(p,h),action:(p,h)=>actions.set(p,h),telegram:{sendMessage:async(...args)=>{sent.push(args);if(args[0]==='99')throw Error('synthetic failure');}}};
+ const backend={driverRegister:async()=>({approved:false}),driverFeed:async()=>({driver:null}),driverAccept:async()=>order,driverAdvance:async()=>({...order,status:'delivered'}),getApprovedDriverIds:async()=>['22','99','-99'],...overrides};
+ const api=mountTelegramDelivery(bot,{},backend);
+ const context=(type='private',id=22)=>({chat:{id,type},from:{id,first_name:'Synthetic Driver'},reply:async(...args)=>{replies.push(args)},answerCbQuery:async()=>{}});
+ const callback=async(ctx,data)=>{
+  for(const [p,h] of actions){
+   if(typeof p==='string'&&data===p)return h(ctx);
+   if(p instanceof RegExp){const match=p.exec(data);if(match)return h({...ctx,match});}
+  }
+ };
+ return {commands,sent,replies,context,callback,...api};
+}
+
+test('staff offers send only teaser details to private ids still approved, once per id',async()=>{
+ const h=harness();
+ assert.deepEqual(await h.notifyOffer(orderId,['22','99','22','33','-99'],order),{sent:1,failed:1});
+ assert.deepEqual(h.sent.map(m=>m[0]),['22','99']);
+ const [text,opts]=[h.sent[0][1],h.sent[0][2]];
+ for(const value of [order.name,order.phone,order.address,order.store_address,order.lat,order.lng,order.total])assert.ok(!JSON.stringify([text,opts]).includes(String(value)));
+ assert.equal(opts.reply_markup.inline_keyboard[0][0].callback_data,'taxi:accept:'+orderId);
+ assert.ok(taxiOffer(order,true).text.includes('Новая доставка'));
+});
+
+test('untaken orders and assigned navigation differ; address fallback retains no false pin',()=>{
+ const card=taxiAssigned(order);
+ const mapUrls=card.options.reply_markup.inline_keyboard.flat().flatMap(v=>v.url||[]);
+ assert.equal(card.options.protect_content,true);
+ assert.equal(mapUrls.length,3);
+ assert.ok(mapUrls.some(v=>v.includes('origin=40.389754%2C71.477547&destination=40.441238%2C71.498726')));
+ assert.ok(mapUrls.some(v=>v.includes('yandex.com')));
+ assert.ok(card.text.includes(order.phone));
+ const fallback=taxiAssigned({...order,lat:null,lng:null,store_lat:null,store_lng:null});
+ assert.ok(fallback.text.includes(order.address));
+ assert.ok(fallback.options.reply_markup.inline_keyboard.flat().every(v=>!v.url));
+});
+
+test('ignore group interactions, require explicit registration, and keep losing accept responses private',async()=>{
+ let reads=0,applications=0,claims=0;
+ const h=harness({
+  driverFeed:async()=>{reads++;return {driver:null};},
+  driverRegister:async(_db,id,name)=>{assert.equal(id,'22');assert.equal(name,'Synthetic Driver');applications++;return {approved:false};},
+  driverAccept:async()=>{claims++;throw Object.assign(Error(order.address),{status:409});},
+ });
+ await h.commands.get('driver')(h.context('group'));
+ await h.callback(h.context('group'),'taxi:register');
+ await h.callback(h.context('group'),'taxi:accept:'+orderId);
+ assert.deepEqual([reads,applications,claims,h.replies.length],[0,0,0,0]);
+ await h.commands.get('driver')(h.context());
+ assert.equal(reads,1);
+ assert.equal(applications,0);
+ await h.callback(h.context(),'taxi:register');
+ await h.callback(h.context(),'taxi:accept:'+orderId);
+ assert.equal(applications,1);
+ assert.equal(claims,1);
+ assert.ok(h.replies.at(-1)[0].includes('eskirgan'));
+ assert.ok(!h.replies.at(-1)[0].includes(order.address));
+});
+
+test('accepted card exposes private assigned details, completion reply omits them',async()=>{
+ const h=harness();
+ await h.callback(h.context(),'taxi:accept:'+orderId);
+ assert.ok(h.replies.at(-1)[0].includes(order.address));
+ assert.equal(h.replies.at(-1)[1].protect_content,true);
+ await h.callback(h.context(),'taxi:delivered:'+orderId);
+ assert.ok(h.replies.at(-1)[0].includes('Yetkazildi'));
+ assert.ok(!h.replies.at(-1)[0].includes(order.address));
+});

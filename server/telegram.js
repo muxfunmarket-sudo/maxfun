@@ -1,6 +1,7 @@
 import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
 import {Telegraf} from 'telegraf';
 import {approveAndroidLink,bindAndroidLink,ownPhone} from './android-link.js';
+import {mountTelegramDelivery} from './telegram-delivery.js';
 const digest=value=>createHash('sha256').update(value).digest();
 export function verifyInitData(raw,token,now=Math.floor(Date.now()/1000)){
  if(typeof raw!=='string'||raw.length>10000||!token)return null;
@@ -31,8 +32,9 @@ export function mountTelegram(api,db,session){
  res.set('Cache-Control','no-store');
  res.json(registeredBot?{ready:true,bot:registeredBot,...(apkUrl?{apk:apkUrl}:{})}:{ready:false});
  });
- if(!token||!secret||!url?.startsWith('https://'))return;
+ if(!token||!secret||!url?.startsWith('https://'))return {};
  const bot=new Telegraf(token);
+ const delivery=mountTelegramDelivery(bot,db);
  const isPrivate=ctx=>ctx.chat?.type==='private'&&ctx.chat.id===ctx.from?.id;
  const ru=ctx=>ctx.from?.language_code==='ru';
  const choose=(ctx,uz,rus)=>ru(ctx)?rus:uz;
@@ -42,6 +44,7 @@ export function mountTelegram(api,db,session){
     buttons.push([{text:choose(ctx,'Android APK’ni yuklash','Скачать APK для Android'),url:apkUrl}]);
   }
   buttons.push([{text:choose(ctx,'Telefon raqamni tasdiqlash','Подтвердить номер телефона'),callback_data:'verify-phone'}]);
+  buttons.push([{text:choose(ctx,'Haydovchilar','Водителям'),callback_data:'taxi:menu'}]);
   return ctx.reply(choose(ctx,'MAXFUN · 24/7. Android ilovasiga kirish uchun uni ochib Telegram orqali ulaning.','MAXFUN · 24/7. Для входа откройте Android-приложение и подключитесь через Telegram.'),{reply_markup:{inline_keyboard:buttons}});
  };
  const requestPhone=ctx=>ctx.reply(choose(ctx,
@@ -116,4 +119,5 @@ export function mountTelegram(api,db,session){
  };
  setImmediate(()=>void register());
  }
+ return delivery;
 }

@@ -9,6 +9,7 @@ export const device=registerPlugin<{
  clearSession():Promise<void>;
  openTelegram(options:{url:string}):Promise<void>;
  openApkUpdate(options:{url:string}):Promise<void>;
+ getForegroundLocation():Promise<{lat:number;lng:number}>;
  getSignerFingerprint():Promise<{sha256?:string}>;
  requestOptional(options:{kind:'notifications'|'location'}):Promise<{state:string}>;
 }>('MaxfunDevice');

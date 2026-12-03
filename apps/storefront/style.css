@@ -37,3 +37,5 @@ button:not(:disabled):focus-visible,input:focus-visible,select:focus-visible{out
 .update-dialog{width:min(100%,420px);background:#fff9f2;color:#2c211b;border:1px solid #ffdfbf;border-radius:25px;padding:22px;box-shadow:0 18px 64px #2c211b54;animation:catalog-in .22s ease both}
 .update-actions{display:flex;flex-wrap:wrap;gap:10px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.delivery-coords{display:grid;grid-template-columns:1fr 1fr;gap:8px}.delivery-fieldset{border:1px solid var(--edge);border-radius:14px;padding:12px;margin:14px 0}.delivery-fieldset legend{font-weight:700}.delivery-fieldset input[type=radio]{width:auto;min-height:auto;margin-right:7px}

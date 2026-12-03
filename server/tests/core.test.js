@@ -84,6 +84,36 @@ test('persisted cash pickup requests, authorization and staff transitions',async
  assert.equal((await req(path,{...v,activate:true},staff)).status,409);
  assert.equal((await (await req('checkout/quote',{items:[item]},a)).json()).total,5000);
  });
+ await t.test('delivery quotes include the owner-set fee and driver address stays private',async()=>{
+ assert.deepEqual(await (await req('delivery/options')).json(),{enabled:false,fee:0});
+ const shipping={mode:'delivery',address:'QA manual landmark',lat:40.10,lng:71.10};
+ assert.equal((await req('checkout/quote',{items,shipping},a)).status,409);
+ const settings={enabled:true,store_address:'QA pickup',store_lat:40.00,store_lng:71.00,fee:6000};
+ assert.equal((await req('staff/delivery/settings',settings,a)).status,403);
+ assert.equal((await req('staff/delivery/settings',settings,staff)).status,200);
+ assert.deepEqual(await (await req('delivery/options')).json(),{enabled:true,fee:6000});
+ const quote=await (await req('checkout/quote',{items,shipping},a)).json();
+ assert.equal(quote.total,payload.total+6000);
+ assert.equal(quote.delivery_fee,6000);
+ const request={...payload,total:quote.total,shipping,key:randomUUID()};
+ assert.equal((await req('orders',{...request,payment_method:'click'},a)).status,400);
+ const saved=await req('orders',request,a);
+ assert.equal(saved.status,200);
+ const deliveryOrder=await saved.json();
+ const orders=await (await req('orders',undefined,a)).json();
+ assert.deepEqual(orders.find(x=>x.id===deliveryOrder.id).delivery,{order_id:deliveryOrder.id,status:'requested',fee:6000});
+ assert.ok(!(await (await req('orders',undefined,b)).json()).some(x=>x.id===deliveryOrder.id));
+ const staffOrders=await (await req('staff/orders',undefined,staff)).json();
+ const d=staffOrders.find(x=>x.id===deliveryOrder.id).delivery;
+ assert.equal(d.address,'QA manual landmark');assert.equal(d.store_address,'QA pickup');
+ assert.equal(Number(d.lat),40.1);assert.equal(Number(d.store_lng),71);
+ const status=s=>req('staff/orders/'+deliveryOrder.id+'/status',{status:s},staff);
+ assert.equal((await status('accepted')).status,200);
+ assert.equal((await status('ready')).status,200);
+ assert.equal((await status('collected')).status,409);
+ assert.equal((await req('staff/orders/'+deliveryOrder.id+'/delivery/offer',{},staff)).status,409);
+ assert.equal((await status('cancelled')).status,200);
+ });
  await t.test('Android pairing requires its proof, same Telegram account and own contact, and works once',async()=>{
  const created=await req('auth/android/link',{});
  assert.equal(created.status,201);

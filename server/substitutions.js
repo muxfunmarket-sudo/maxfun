@@ -41,7 +41,7 @@ export function mountSubstitutions(api,db){
   const {original_product_id:originalId,replacement_product_id:replacementId}=proposeSchema.parse(req.body);
   if(originalId===replacementId)return send(res,failure(400,'identical_replacement'));
   const result=await db.transaction(async tx=>{
-   const order=(await tx.query('SELECT status,payment_method,inventory_reserved,total FROM orders WHERE id=$1 FOR UPDATE',[orderId])).rows[0];
+   const order=(await tx.query('SELECT status,payment_method,inventory_reserved,total,delivery_fee FROM orders WHERE id=$1 FOR UPDATE',[orderId])).rows[0];
    if(!order)return failure(404,'order_not_found');
    if(!eligibleOrder(order))return failure(409,'substitution_unavailable');
    const pending=(await tx.query(`SELECT ${fields} FROM order_substitutions WHERE order_id=$1 AND status='pending'`,[orderId])).rows[0];
@@ -52,7 +52,7 @@ export function mountSubstitutions(api,db){
    if(lines.some(p=>p.product_id===replacementId))return failure(409,'replacement_already_in_order');
    const replacement=(await tx.query('SELECT id,name_uz,price,sample,available FROM products WHERE id=$1 FOR UPDATE',[replacementId])).rows[0];
    if(!replacement?.available||replacement.sample)return failure(409,'replacement_unavailable');
-   const oldTotal=await currentTotal(tx,orderId);
+   const oldTotal=await currentTotal(tx,orderId)+BigInt(order.delivery_fee);
    if(oldTotal!==BigInt(order.total))return failure(409,'order_total_changed');
    const newTotal=oldTotal+BigInt(original.quantity)*(BigInt(replacement.price)-BigInt(original.price));
    const saved=(await tx.query(`INSERT INTO order_substitutions
@@ -69,7 +69,7 @@ export function mountSubstitutions(api,db){
   const {decision}=decisionSchema.parse(req.body);
   if(req.session.staff)return send(res,failure(403,'customer_only'));
   const result=await db.transaction(async tx=>{
-   const order=(await tx.query(`SELECT o.status,o.payment_method,o.inventory_reserved,o.total
+   const order=(await tx.query(`SELECT o.status,o.payment_method,o.inventory_reserved,o.total,o.delivery_fee
     FROM orders o WHERE o.id=$1 AND (o.customer=$2 OR EXISTS
     (SELECT 1 FROM sessions s WHERE s.digest=o.customer AND s.telegram_id=$3)) FOR UPDATE`,
     [orderId,req.actor,req.session.telegram_id??null])).rows[0];
@@ -83,7 +83,7 @@ export function mountSubstitutions(api,db){
     const lines=(await tx.query('SELECT product_id,name,quantity,price FROM order_items WHERE order_id=$1 AND product_id IN ($2,$3)',[orderId,proposal.original_product_id,proposal.replacement_product_id])).rows;
     const original=lines.find(p=>p.product_id===proposal.original_product_id);
     const replacement=(await tx.query('SELECT name_uz,price,sample,available FROM products WHERE id=$1 FOR UPDATE',[proposal.replacement_product_id])).rows[0];
-    const actualTotal=await currentTotal(tx,orderId);
+    const actualTotal=await currentTotal(tx,orderId)+BigInt(order.delivery_fee);
     if(!original||original.name!==proposal.original_name||original.quantity!==proposal.quantity||original.price!==proposal.original_price||
        lines.some(p=>p.product_id===proposal.replacement_product_id)||!replacement?.available||replacement.sample||
        replacement.price!==proposal.replacement_price||replacement.name_uz!==proposal.replacement_name||
