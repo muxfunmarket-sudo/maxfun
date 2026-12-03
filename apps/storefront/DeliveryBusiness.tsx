@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {request as api} from './native';
+import {DriverQr} from './DriverQr';
 
 type Driver={telegram_id:string,name:string,approved:boolean};
 type Settings={enabled:boolean,fee:number,store_address:string,store_lat:number|null,store_lng:number|null};
@@ -94,6 +95,7 @@ export function DeliveryOrderCard({ru,staff,delivery,orderId,ready,refresh}:{ru:
  <div className="proposal-actions">{shop&&<a href={mapUrl(shop)} target="_blank" rel="noopener noreferrer">{t('Do‘kon xaritada','Магазин на карте')}</a>}{buyer&&<a href={mapUrl(buyer)} target="_blank" rel="noopener noreferrer">{t('Mijoz nuqtasi','Точка клиента')}</a>}</div>
  {delivery.driver_name&&<p>{t('Haydovchi','Водитель')}: {delivery.driver_name}</p>}
  {delivery.status==='requested'&&<button onClick={()=>void offer()} disabled={!ready||busy}>{t('Haydovchilarga taklif qilish','Предложить водителям')}</button>}
+ <DriverQr ru={ru} staff={staff} orderId={orderId} status={delivery.status} ready={ready}/>
  {delivery.status==='requested'&&!ready&&<p>{t('Avval buyurtmani «Tayyor» qiling.','Сначала отметьте заказ готовым.')}</p>}
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
  </>}</aside>;

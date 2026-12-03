@@ -1,4 +1,8 @@
-import {shippingSchema,deliveryQuote,saveDelivery,getDeliveries,mountDeliveryPublic,mountDeliveryStaff,cancelDelivery} from './delivery.js';
+import {mountStaffDispatch,guardOrderStaff} from './staff-dispatch.js';
+import {mountDriverQr} from './driver-qr.js';
+import {mountDeliveryLive} from './delivery-live.js';
+import {calculateOrder,placeOrder} from './order-core.js';
+import {getDeliveries,mountDeliveryPublic,mountDeliveryStaff,cancelDelivery} from './delivery.js';
 import {mountTelegram} from './telegram.js';
 import {mountAndroidLink} from './android-link.js';
 import {mountAppUpdate} from './app-update.js';
@@ -68,45 +72,14 @@ mountPayments(api,db);
 mountCatalog(api,db);
 mountSubstitutions(api,db);
 mountDeliveryStaff(api,db,telegram?.notifyOffer);
-const item=z.object({id:z.uuid(),quantity:z.number().int().min(1).max(999)});
-const cart=z.array(item).min(1).max(100).refine(xs=>new Set(xs.map(x=>x.id)).size===xs.length);
-async function quote(tx,items,lock=false){
- const lines=[];
- for(const item of [...items].sort((a,b)=>a.id.localeCompare(b.id))){
-  const p=(await tx.query('SELECT * FROM products WHERE id=$1'+(lock?' FOR UPDATE':''),[item.id])).rows[0];
-  if(!p||p.sample||!p.available)fail(409,'product_unavailable');
-  lines.push({...item,name:p.name_uz,price:p.price});
- }
- return {lines,total:lines.reduce((s,i)=>s+i.price*i.quantity,0)};
-}
-api.post('/checkout/quote',async(req,res)=>{
- const shipping=shippingSchema.optional().parse(req.body.shipping);
- const goods=await quote(db,cart.parse(req.body.items));
- const delivery=await deliveryQuote(db,shipping);
- res.json(delivery?{...goods,delivery_fee:delivery.fee,total:goods.total+delivery.fee}:goods);
-});
+mountStaffDispatch(api,db);
+mountDriverQr(api,db,()=>telegram?.getBotUsername?.());
+mountDeliveryLive(api,db);
+api.post('/checkout/quote',async(req,res)=>res.json(await calculateOrder(db,req.body.items,req.body.shipping)));
 api.post('/orders',async(req,res)=>{
- const data=z.object({key:z.uuid(),name:z.string().trim().min(1).max(100),phone:z.string().regex(/^\+998\d{9}$/),items:cart,payment_method:z.enum(['cash','click']).optional(),shipping:shippingSchema.optional(),total:z.number().int().nonnegative()}).strict().parse(req.body);
- const fingerprint=hash(JSON.stringify(data));
- const order=await db.transaction(async tx=>{
-  await tx.query('SELECT digest FROM sessions WHERE digest=$1 FOR UPDATE',[req.actor]);
-  const previous=(await tx.query('SELECT id,total,status,fingerprint FROM orders WHERE customer=$1 AND request_key=$2',[req.actor,data.key])).rows[0];
-  if(previous){if(previous.fingerprint!==fingerprint)fail(409,'key_conflict');return {id:previous.id,total:previous.total,status:previous.status}}
-  if(data.payment_method==='click'&&!clickEnabled())fail(503,'click_unavailable');
-  const shipping=await deliveryQuote(tx,data.shipping);
-  if(shipping&&data.payment_method==='click')fail(400,'delivery_cash_only');
-  const {lines,total:subtotal}=await quote(tx,data.items,true);
-  const total=subtotal+(shipping?.fee??0);if(total!==data.total)fail(409,'price_changed');
-  const id=randomUUID();
-  await tx.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status,payment_method,inventory_reserved,delivery_fee) VALUES ($1,$2,$3,$4,$5,$6,$7,'new',$8,false,$9)",[id,req.actor,data.key,fingerprint,data.name,data.phone,total,data.payment_method||'cash',shipping?.fee??0]);
-  if(shipping)await saveDelivery(tx,id,data.shipping,shipping);
-  if(data.payment_method==='click')await tx.query("INSERT INTO payments(order_id,status,amount) VALUES ($1,'awaiting_stock',$2)",[id,total]);
-  for(const line of lines){
-   await tx.query('INSERT INTO order_items VALUES ($1,$2,$3,$4,$5)',[id,line.id,line.name,line.quantity,line.price]);
-  }
-  await tx.query("INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,'new')",[id,req.actor]);
-  return {id,total,status:'new'};
- });res.json(order);
+ const {created,...order}=await placeOrder(db,req.actor,req.body);
+ if(created&&telegram?.notifyNewOrder)void Promise.resolve(telegram.notifyNewOrder(order.id)).catch(()=>{});
+ res.json(order);
 });
 async function withProposals(rows,staff=false){
  const ids=rows.map(o=>o.id);
@@ -114,7 +87,7 @@ async function withProposals(rows,staff=false){
  return rows.map(o=>({...o,proposal:proposals.get(o.id)??null,delivery:deliveries.get(o.id)??null}));
 }
 api.get('/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,p.status AS payment_status,p.rejection, CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id])).rows)));
-api.get('/staff/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,o.payment_method,(SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
+api.get('/staff/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,o.payment_method,o.claimed_by,(SELECT e.username FROM employees e WHERE e.id=o.claimed_by) AS claimed_name,(SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'quantity',i.quantity)) FROM order_items i WHERE i.order_id=o.id) AS items
  FROM orders o ORDER BY o.created DESC LIMIT 100`)).rows,true)));
 api.post('/staff/orders/:id/status',async(req,res)=>{
@@ -124,6 +97,7 @@ api.post('/staff/orders/:id/status',async(req,res)=>{
  await db.transaction(async tx=>{
  const old=(await tx.query('SELECT status,payment_method,inventory_reserved FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
  if(!old||!allowed[status].includes(old.status))fail(409,'transition');
+ await guardOrderStaff(tx,id,req,status);
  if(status!=='cancelled'&&await hasPendingSubstitution(tx,id))fail(409,'substitution_pending');
  if(status==='collected'&&(await getDeliveries(tx,[id],{staff:true})).has(id))fail(409,'delivery_driver_required');
  if(status==='cancelled'){await cancelDelivery(tx,id);await supersedePendingSubstitutions(tx,id);}

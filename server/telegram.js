@@ -1,3 +1,9 @@
+import {mountTelegramShop} from './telegram-shop.js';
+import {mountTelegramStaff} from './staff-dispatch.js';
+import {mountTelegramDeliveryLive} from './delivery-live.js';
+import {resolveDriverQr} from './driver-qr.js';
+import {driverFeed} from './delivery.js';
+import {taxiOffer,taxiAssigned} from './telegram-delivery.js';
 import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
 import {Telegraf} from 'telegraf';
 import {approveAndroidLink,bindAndroidLink,ownPhone} from './android-link.js';
@@ -35,6 +41,9 @@ export function mountTelegram(api,db,session){
  if(!token||!secret||!url?.startsWith('https://'))return {};
  const bot=new Telegraf(token);
  const delivery=mountTelegramDelivery(bot,db);
+ const staff=mountTelegramStaff(bot,db);
+ mountTelegramDeliveryLive(bot,db);
+ mountTelegramShop(bot,db,{onOrder:id=>staff.notifyNewOrder(id)});
  const isPrivate=ctx=>ctx.chat?.type==='private'&&ctx.chat.id===ctx.from?.id;
  const ru=ctx=>ctx.from?.language_code==='ru';
  const choose=(ctx,uz,rus)=>ru(ctx)?rus:uz;
@@ -44,6 +53,7 @@ export function mountTelegram(api,db,session){
     buttons.push([{text:choose(ctx,'Android APK’ni yuklash','Скачать APK для Android'),url:apkUrl}]);
   }
   buttons.push([{text:choose(ctx,'Telefon raqamni tasdiqlash','Подтвердить номер телефона'),callback_data:'verify-phone'}]);
+  buttons.push([{text:choose(ctx,'Bot ichida buyurtma','Заказать в боте'),callback_data:'shop:menu'}]);
   buttons.push([{text:choose(ctx,'Haydovchilar','Водителям'),callback_data:'taxi:menu'}]);
   return ctx.reply(choose(ctx,'MAXFUN · 24/7. Android ilovasiga kirish uchun uni ochib Telegram orqali ulaning.','MAXFUN · 24/7. Для входа откройте Android-приложение и подключитесь через Telegram.'),{reply_markup:{inline_keyboard:buttons}});
  };
@@ -59,12 +69,27 @@ export function mountTelegram(api,db,session){
   if(!isPrivate(ctx))return;
   const tg=String(ctx.from.id);
   await db.query('INSERT INTO telegram_customers(id) VALUES ($1) ON CONFLICT DO NOTHING',[tg]);
+  if(await staff.handleStaffStart(ctx))return;
+  if(/^taxi_[A-Za-z0-9_-]{32}$/.test(ctx.startPayload||'')){
+   try{
+    const order=await resolveDriverQr(db,ctx.startPayload.slice(5),tg);
+    if(order){
+     const feed=await driverFeed(db,tg);
+     const assigned=feed.assigned.find(x=>x.order_id===order);
+     const offer=feed.offers.find(x=>x.order_id===order);
+     const card=assigned?taxiAssigned(assigned,ru(ctx)):offer?taxiOffer(offer,ru(ctx)):null;
+     if(card)return ctx.reply(card.text,card.options);
+    }
+   }catch{/* No order, location or reason is revealed to unauthorized scanners. */}
+   return ctx.reply(choose(ctx,'QR eskirgan yoki bu taxi topshirig‘iga ruxsatingiz yo‘q. /driver ni oching.','QR истёк либо доставка недоступна для вас. Откройте /driver.'));
+  }
   if(!ctx.startPayload?.startsWith('app_'))return welcome(ctx);
   const link=await bindAndroidLink(db,ctx.startPayload.slice(4),tg);
   if(!link)return ctx.reply(choose(ctx,'Ulash kodi eskirgan. Ilovada qayta boshlang.','Код истёк. Начните заново в приложении.'));
   const customer=(await db.query('SELECT phone FROM telegram_customers WHERE id=$1',[tg])).rows[0];
   return customer?.phone?confirmation(ctx,link):requestPhone(ctx);
  });
+ bot.command('id',ctx=>{if(isPrivate(ctx))return ctx.reply('Telegram ID: '+String(ctx.from.id))});
  bot.command('phone',ctx=>{if(isPrivate(ctx))return requestPhone(ctx)});
  bot.action('verify-phone',async ctx=>{if(!isPrivate(ctx))return;await ctx.answerCbQuery();return requestPhone(ctx)});
  bot.on('contact',async ctx=>{
@@ -86,10 +111,13 @@ export function mountTelegram(api,db,session){
  });
  bot.command('orders',async ctx=>{
  if(ctx.chat.type!=='private')return;
- const result=await db.query('SELECT o.id,o.status,o.total FROM orders o JOIN sessions s ON s.digest=o.customer WHERE s.telegram_id=$1 ORDER BY o.created DESC LIMIT 10',[String(ctx.from.id)]);
+ const result=await db.query('SELECT o.id,o.status,o.total,d.status AS delivery_status FROM orders o JOIN sessions s ON s.digest=o.customer LEFT JOIN deliveries d ON d.order_id=o.id WHERE s.telegram_id=$1 ORDER BY o.created DESC LIMIT 10',[String(ctx.from.id)]);
  const ru=ctx.from.language_code==='ru';
  const labels={new:['Yangi','Новый'],accepted:['Qabul qilindi','Принят'],ready:['Tayyor','Готов'],collected:['Topshirildi','Выдан'],cancelled:['Bekor qilindi','Отменён']};
- return ctx.reply(result.rows.map(o=>'#'+o.id.slice(0,8)+' · '+labels[o.status][Number(ru)]+' · '+o.total+' UZS').join('\n')||(ru?'Заказов пока нет':'Hozircha buyurtma yo‘q'));
+ const deliveryLabels={requested:['Do‘kon tekshiryapti','Магазин проверяет'],offered:['Haydovchi qidirilmoqda','Ищем водителя'],assigned:['Taxi qabul qildi','Водитель назначен'],picked_up:['Taxi do‘kondan oldi','Заказ забран'],onroad:['Yo‘lda','В пути'],delivered:['Yetkazildi','Доставлено'],cancelled:['Bekor qilindi','Отменено']};
+ const body=result.rows.map(o=>'#'+o.id.slice(0,8)+' · '+(deliveryLabels[o.delivery_status]||labels[o.status])[Number(ru)]+' · '+o.total+' UZS').join('\n');
+ if(!body)return ctx.reply(ru?'Заказов пока нет':'Hozircha buyurtma yo‘q');
+ return ctx.reply(body,{reply_markup:{inline_keyboard:[[{text:ru?'Статус и карта водителя':'Holat va haydovchi xaritasi',web_app:{url:new URL('/?tab=orders',url).href}}]]}});
  });
  api.post('/telegram/webhook',async(req,res)=>{
  if(!timingSafeEqual(digest(req.get('X-Telegram-Bot-Api-Secret-Token')||''),digest(secret)))return res.sendStatus(403);
@@ -106,7 +134,7 @@ export function mountTelegram(api,db,session){
  const identity=await bot.telegram.getMe();
  if(!identity?.is_bot||!identity.username)throw new Error('telegram_bot_identity_missing');
  bot.botInfo=identity;
- await bot.telegram.setWebhook(webhookUrl,{secret_token:secret,allowed_updates:['message','callback_query'],drop_pending_updates:false});
+ await bot.telegram.setWebhook(webhookUrl,{secret_token:secret,allowed_updates:['message','callback_query','edited_message'],drop_pending_updates:false});
  const verified=await bot.telegram.getWebhookInfo();
  if(verified.url!==webhookUrl)throw new Error('telegram_webhook_wrong_origin');
  registeredBot=identity.username;
@@ -119,5 +147,5 @@ export function mountTelegram(api,db,session){
  };
  setImmediate(()=>void register());
  }
- return delivery;
+ return {...delivery,notifyNewOrder:staff.notifyNewOrder,getBotUsername:()=>registeredBot};
 }

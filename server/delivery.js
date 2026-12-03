@@ -1,3 +1,4 @@
+import {guardOrderStaff} from './staff-dispatch.js';
 import {z} from 'zod';
 
 const lat=z.number().min(-90).max(90),lng=z.number().min(-180).max(180);
@@ -149,6 +150,7 @@ export function mountDeliveryStaff(api,db,notifyOffer){
    if(d.status!=='requested')fail(409,'delivery_transition');
    const drivers=await getApprovedDriverIds(tx);
    if(!drivers.length)fail(409,'no_approved_drivers');
+   if(req.session.employee_id)await guardOrderStaff(tx,id,req,'delivery_offer');
    const updated=(await tx.query("UPDATE deliveries SET status='offered',updated_at=now() WHERE order_id=$1 RETURNING *",[id])).rows[0];
    return {offer:publicStatus(updated),drivers,created:true};
   });

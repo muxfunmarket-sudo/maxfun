@@ -1,3 +1,4 @@
+import {deliveryLiveButtons} from './delivery-live.js';
 import {driverRegister,driverFeed,driverAccept,driverAdvance,getApprovedDriverIds} from './delivery.js';
 
 const privateUser=ctx=>ctx.chat?.type==='private'&&ctx.from?.id===ctx.chat.id&&Number.isSafeInteger(ctx.from.id)&&ctx.from.id>0;
@@ -50,6 +51,7 @@ export function taxiAssigned(order,ru=false){
   onroad:['delivered',msg(ru,'Yetkazdim','Доставил')],
  }[order.status];
  if(next)rows.push([action(next[1],'taxi:'+next[0]+':'+order.order_id)]);
+ const live=deliveryLiveButtons(order,ru);if(live)rows.push(live);
  const text=[
   '🚕 MAXFUN '+ref(order.order_id)+' · '+statusLabel(ru,order.status),
   msg(ru,'Do‘kon: ','Магазин: ')+(tidy(order.store_address)||pickup||'—'),

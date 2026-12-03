@@ -22,7 +22,10 @@ export async function openDatabase() {
     const folder=new URL('../database/migrations/',import.meta.url);
     for(const file of (await fs.readdir(folder)).sort()){
       if((await tx.query('SELECT id FROM migrations WHERE id=$1',[file])).rows.length) continue;
-      for(const statement of (await fs.readFile(new URL(file,folder),'utf8')).split(';').filter(s=>s.trim())) await tx.query(statement);
+      const source=await fs.readFile(new URL(file,folder),'utf8');
+      // Keep dollar-quoted PostgreSQL functions and their internal semicolons intact.
+      if(typeof tx.exec==='function')await tx.exec(source);
+      else await tx.query(source);
       await tx.query('INSERT INTO migrations VALUES ($1)',[file]);
     }
   });

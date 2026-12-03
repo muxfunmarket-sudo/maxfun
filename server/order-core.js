@@ -1,0 +1,56 @@
+import {createHash,randomUUID} from 'node:crypto';
+import {z} from 'zod';
+import {deliveryQuote,saveDelivery,shippingSchema} from './delivery.js';
+import {clickEnabled} from './payments.js';
+
+function fail(status,code){throw Object.assign(Error(code),{status,code})}
+const line=z.object({id:z.uuid(),quantity:z.number().int().min(1).max(999)}).strict();
+export const cartSchema=z.array(line).min(1).max(100).refine(xs=>new Set(xs.map(x=>x.id)).size===xs.length);
+export const orderSchema=z.object({
+ key:z.uuid(),name:z.string().trim().min(1).max(100),phone:z.string().regex(/^\+998\d{9}$/),
+ items:cartSchema,payment_method:z.enum(['cash','click']).optional(),shipping:shippingSchema.optional(),total:z.number().int().nonnegative()
+}).strict();
+
+async function goods(db,items,lock){
+ const lines=[];
+ for(const item of [...items].sort((a,b)=>a.id.localeCompare(b.id))){
+  const p=(await db.query('SELECT name_uz,price,sample,available FROM products WHERE id=$1'+(lock?' FOR UPDATE':''),[item.id])).rows[0];
+  if(!p||p.sample||!p.available)fail(409,'product_unavailable');
+  lines.push({...item,name:p.name_uz,price:p.price});
+ }
+ return {lines,total:lines.reduce((n,x)=>n+x.price*x.quantity,0)};
+}
+
+export async function calculateOrder(db,items,shipping){
+ const normalized=shippingSchema.optional().parse(shipping);
+ const base=await goods(db,cartSchema.parse(items),false);
+ const dispatch=await deliveryQuote(db,normalized);
+ return dispatch?{...base,delivery_fee:dispatch.fee,total:base.total+dispatch.fee}:base;
+}
+
+export async function placeOrder(db,actor,input){
+ const data=orderSchema.parse(input);
+ const fingerprint=createHash('sha256').update(JSON.stringify(data)).digest('hex');
+ return db.transaction(async tx=>{
+  const owner=(await tx.query('SELECT digest FROM sessions WHERE digest=$1 AND NOT staff AND expires>now() FOR UPDATE',[actor])).rows[0];
+  if(!owner)fail(401,'session_required');
+  const prior=(await tx.query('SELECT id,total,status,fingerprint FROM orders WHERE customer=$1 AND request_key=$2',[actor,data.key])).rows[0];
+  if(prior){
+   if(prior.fingerprint!==fingerprint)fail(409,'key_conflict');
+   return {id:prior.id,total:Number(prior.total),status:prior.status,created:false};
+  }
+  if(data.payment_method==='click'&&!clickEnabled())fail(503,'click_unavailable');
+  const shipping=await deliveryQuote(tx,data.shipping);
+  if(shipping&&data.payment_method==='click')fail(400,'delivery_cash_only');
+  const base=await goods(tx,data.items,true);
+  const total=base.total+(shipping?.fee??0);
+  if(total!==data.total)fail(409,'price_changed');
+  const id=randomUUID();
+  await tx.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status,payment_method,inventory_reserved,delivery_fee) VALUES ($1,$2,$3,$4,$5,$6,$7,'new',$8,false,$9)",[id,actor,data.key,fingerprint,data.name,data.phone,total,data.payment_method||'cash',shipping?.fee??0]);
+  if(shipping)await saveDelivery(tx,id,data.shipping,shipping);
+  if(data.payment_method==='click')await tx.query("INSERT INTO payments(order_id,status,amount) VALUES ($1,'awaiting_stock',$2)",[id,total]);
+  for(const item of base.lines)await tx.query('INSERT INTO order_items VALUES ($1,$2,$3,$4,$5)',[id,item.id,item.name,item.quantity,item.price]);
+  await tx.query("INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,'new')",[id,actor]);
+  return {id,total,status:'new',created:true};
+ });
+}

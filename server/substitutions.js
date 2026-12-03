@@ -1,3 +1,4 @@
+import {guardOrderStaff} from './staff-dispatch.js';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 
@@ -55,6 +56,7 @@ export function mountSubstitutions(api,db){
    const oldTotal=await currentTotal(tx,orderId)+BigInt(order.delivery_fee);
    if(oldTotal!==BigInt(order.total))return failure(409,'order_total_changed');
    const newTotal=oldTotal+BigInt(original.quantity)*(BigInt(replacement.price)-BigInt(original.price));
+   if(req.session.employee_id)await guardOrderStaff(tx,orderId,req,'substitution');
    const saved=(await tx.query(`INSERT INTO order_substitutions
     (id,order_id,original_product_id,original_name,original_price,replacement_product_id,replacement_name,replacement_price,quantity,old_total,new_total,proposed_by)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${fields}`,
