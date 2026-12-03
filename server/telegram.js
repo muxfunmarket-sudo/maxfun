@@ -40,6 +40,7 @@ export function mountTelegram(api,db,session){
   if(/^https:\/\/github\.com\/muxfunmarket-sudo\/maxfun\/releases\/download\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.apk$/.test(process.env.MAXFUN_APK_URL||'')){
     buttons.push([{text:choose(ctx,'Android APK’ni yuklash','Скачать APK для Android'),url:process.env.MAXFUN_APK_URL}]);
   }
+  buttons.push([{text:choose(ctx,'Telefon raqamni tasdiqlash','Подтвердить номер телефона'),callback_data:'verify-phone'}]);
   return ctx.reply(choose(ctx,'MAXFUN · 24/7. Android ilovasiga kirish uchun uni ochib Telegram orqali ulaning.','MAXFUN · 24/7. Для входа откройте Android-приложение и подключитесь через Telegram.'),{reply_markup:{inline_keyboard:buttons}});
  };
  const requestPhone=ctx=>ctx.reply(choose(ctx,
@@ -61,6 +62,7 @@ export function mountTelegram(api,db,session){
   return customer?.phone?confirmation(ctx,link):requestPhone(ctx);
  });
  bot.command('phone',ctx=>{if(isPrivate(ctx))return requestPhone(ctx)});
+ bot.action('verify-phone',async ctx=>{if(!isPrivate(ctx))return;await ctx.answerCbQuery();return requestPhone(ctx)});
  bot.on('contact',async ctx=>{
   if(!isPrivate(ctx))return;
   const phone=ownPhone(ctx.from.id,ctx.message.contact);
