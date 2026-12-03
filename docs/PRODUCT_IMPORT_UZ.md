@@ -1,4 +1,10 @@
 # Yangi mahsulotlarni kiritish
+
+## Telefonda bittalab qo‘shish
+
+**MAXFUN Business → Yangi mahsulot**: nomi, narxi va rasmni kiriting, so‘ng **Mahsulotni saqlash** tugmasini bosing. Tovar kodi avtomatik yaratiladi. Tovar darhol xarid qilinishi kerak bo‘lsa, **Qoldiq (ixtiyoriy)** bo‘limida donasini yozing. Qoldiq ko‘rsatilmasa, mahsulot katalogda ko‘rinadi, lekin sotuvga chiqmaydi. JPG, PNG va WebP rasmlar hajmi avtomatik kichraytiriladi; chek fayllarini bu yerga yuklamang.
+
+## Ko‘p mahsulotni CSV orqali qo‘shish
 MAXFUN Business sahifasiga kiring va **Yangi mahsulotlarni import qilish** bo‘limini oching. UTF-8 CSV faylida birinchi qator aynan quyidagicha bo‘lsin.
 
 ```csv

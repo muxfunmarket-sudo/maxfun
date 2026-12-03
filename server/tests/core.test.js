@@ -6,6 +6,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdir,mkdtemp} from 'node:fs/promises';
 import {openDatabase} from '../db.js';
+import sharp from 'sharp';
 
 test('persisted cash pickup orders, atomic stock, authorization and staff transitions',async t=>{
  await mkdir('.runtime',{recursive:true});
@@ -47,5 +48,24 @@ test('persisted cash pickup orders, atomic stock, authorization and staff transi
  assert.equal((await (await req('orders',undefined,win)).json())[0].status,'accepted');
  assert.equal((await transition('cancelled')).status,200);
  assert.equal((await (await req('products?q=QA')).json())[0].stock,1);
+ await t.test('staff can create a single photographed product without CSV',async()=>{
+ const image=(await sharp({create:{width:12,height:12,channels:3,background:'#fd7e14'}}).png().toBuffer()).toString('base64');
+ const path='staff/catalog/products',data={name:'Yangi sinov mahsuloti',price:7500,stock:3,image};
+ assert.equal((await req(path,data,a)).status,403);
+ assert.equal((await req(path,{...data,image:Buffer.from('not a photograph').toString('base64')},staff)).status,400);
+ const response=await req(path,data,staff);
+ assert.equal(response.status,201);
+ const product=await response.json();
+ assert.match(product.sku,/^MF-/);
+ const hiddenStock=await (await req(path,{name:'Qoldiqsiz sinov',price:2000},staff)).json();
+ assert.equal(hiddenStock.stock,0);
+ const catalog=await (await req('products?q='+encodeURIComponent(data.name))).json();
+ assert.equal(catalog[0].price,7500);assert.equal(catalog[0].stock,3);assert.equal(catalog[0].has_photo,true);
+ assert.ok(!Object.hasOwn(catalog[0],'jpeg_base64'));
+ const photo=await req('products/'+product.id+'/photo');
+ assert.equal(photo.status,200);
+ assert.equal(photo.headers.get('content-type'),'image/jpeg');
+ assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).format,'jpeg');
+ });
  await t.test('individual grants, revocation, CLICK review, rejection, replay and fulfillment gate',()=>paymentScenario({req,session,staff,a,b,payload}));
 });

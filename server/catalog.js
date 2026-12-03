@@ -1,6 +1,7 @@
 import {parse} from 'csv-parse/sync';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
+import sharp from 'sharp';
 const safe=z.string().trim().min(1).max(160).refine(v=>!/^[-+=@\t\r\n]/.test(v));
 const number=z.string().regex(/^\d{1,9}$/).transform(Number);
 const row=z.object({sku:safe,name_uz:safe,name_ru:safe,price:number.pipe(z.number().min(1).max(100000000)),stock:number}).strict();
@@ -15,7 +16,47 @@ export function parseCatalog(text){
  seen.add(item.data.sku);return {id:randomUUID(),...item.data};
  });
 }
+const quickProduct=z.object({
+ name:safe,price:z.number().int().min(1).max(100000000),
+ stock:z.number().int().min(0).max(999999).default(0),
+ image:z.string().min(4).max(400000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional(),
+}).strict();
+async function compressProductPhoto(encoded){
+ const image=sharp(Buffer.from(encoded,'base64'),{limitInputPixels:8000000,failOn:'warning'});
+ const meta=await image.metadata();
+ if(!['jpeg','png','webp'].includes(meta.format)||meta.pages>1)throw Error('invalid_photo');
+ for(const [size,quality] of [[900,76],[640,67],[480,58]]){
+ const jpeg=await image.clone().rotate().resize({width:size,height:size,fit:'inside',withoutEnlargement:true})
+  .flatten({background:'#ffffff'}).jpeg({quality}).toBuffer();
+ const result=jpeg.toString('base64');
+ if(result.length<=120000)return result;
+ }
+ throw Error('invalid_photo');
+}
+export function mountPublicProductPhotos(api,db){
+ api.get('/products/:id/photo',async(req,res)=>{
+ const {success,data:id}=z.uuid().safeParse(req.params.id);
+ if(!success)return res.sendStatus(404);
+ const p=(await db.query('SELECT jpeg_base64 FROM product_photos WHERE product_id=$1',[id])).rows[0];
+ if(!p)return res.sendStatus(404);
+ res.set('Cache-Control','public, max-age=3600');
+ res.type('image/jpeg').send(Buffer.from(p.jpeg_base64,'base64'));
+ });
+}
 export function mountCatalog(api,db){
+ api.post('/staff/catalog/products',async(req,res)=>{
+ const product=quickProduct.parse(req.body);
+ let photo;
+ if(product.image){
+ try{photo=await compressProductPhoto(product.image)}catch{return res.status(400).json({error:'invalid_photo'})}
+ }
+ const id=randomUUID(),sku='MF-'+id;
+ await db.transaction(async tx=>{
+ await tx.query('INSERT INTO products(id,sku,name_uz,name_ru,price,stock) VALUES ($1,$2,$3,$3,$4,$5)',[id,sku,product.name,product.price,product.stock]);
+ if(photo)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2)',[id,photo]);
+ });
+ res.status(201).json({id,sku,stock:product.stock});
+ });
  api.post('/staff/catalog/import',async(req,res)=>{
  const {csv,confirm}=z.object({csv:z.string().max(500000),confirm:z.boolean()}).strict().parse(req.body);
  let products;try{products=parseCatalog(csv)}catch(e){return res.status(400).json({error:/^invalid_row_\d+$/.test(e.message)?e.message:'invalid_csv'})}

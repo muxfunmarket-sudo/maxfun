@@ -1,16 +1,18 @@
 import {Employees,OrderPayment,ReviewQueue} from './Business';
-import {request as api,initNative,tap} from './native';
+import {request as api,initNative,tap,native} from './native';
 import {App as NativeApp} from '@capacitor/app';
 import {CatalogImport} from './Import';
+import {QuickProduct} from './QuickProduct';
 import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
-type Product={id:string,name_uz:string,name_ru:string,price:number,stock:number};
+type Product={id:string,name_uz:string,name_ru:string,price:number,stock:number,has_photo?:boolean};
 type Order={payment_status?:string,payment_method?:string,instructions?:string,rejection?:string,id:string,total:number,status:string,name?:string,phone?:string,items?:{name:string,quantity:number}[]};
 type Line={id:string,quantity:number};
 const ru=localStorage.lang==='ru';
 const t=(uz:string,rus:string)=>ru?rus:uz;
 const money=(n:number)=>Number(n).toLocaleString('ru-RU')+t(' so‘m',' сум');
+const photoUrl=(id:string)=>{const path='/api/v1/products/'+id+'/photo';return native&&import.meta.env.VITE_API_BASE_URL?new URL(path,import.meta.env.VITE_API_BASE_URL).href:path};
 const labels:Record<string,string>={new:t('Yangi','Новый'),accepted:t('Qabul qilindi','Принят'),ready:t('Tayyor','Готов'),collected:t('Topshirildi','Выдан'),cancelled:t('Bekor qilindi','Отменён')};
 function App(){
  const staff=location.pathname==='/business';
@@ -32,8 +34,8 @@ function App(){
  return <main><header><a href="/"><img src="/maxfun.svg" alt="MAXFUN" width="132" height="40"/></a><small>MARKET · 24/7</small><button onClick={()=>{localStorage.lang=ru?'uz':'ru';location.reload()}}>{ru?'O‘zbekcha':'Русский'}</button></header>
  {error&&<p role="alert">{t('Amal bajarilmadi. Qayta tekshiring.','Не удалось выполнить действие. Проверьте данные.')} ({error})</p>}
  {staff?<><h1>MAXFUN Business</h1>{!logged?<form onSubmit={e=>{e.preventDefault();run(async()=>{const result=await api('staff/login',{username,password:key});K('');await history(result.role);L(result.role)})}}><label>{t('Login','Логин')}<input required autoComplete="username" value={username} onChange={e=>U(e.target.value)}/></label><label>{t('Parol','Пароль')}<input type="password" required value={key} onChange={e=>K(e.target.value)}/></label><button disabled={busy}>{t('Kirish','Войти')}</button></form>:<button onClick={()=>run(history)}>{t('Yangilash','Обновить')}</button>}</>:<nav>{[['shop',t('Katalog','Каталог')],['cart',t('Savat','Корзина')+' · '+items.reduce((s,i)=>s+i.quantity,0)],['history',t('Buyurtmalar','Заказы')]].map(([v,label])=><button key={v} aria-current={screen===v?'page':undefined} onClick={()=>{S(v);if(v==='history')run(history)}}>{label}</button>)}</nav>}
- {staff&&logged&&<button onClick={()=>run(async()=>{await api('logout',{});L('');H([]);QPay([])})}>{t('Chiqish','Выйти')}</button>}{staff&&logged==='owner'&&<Employees run={run}/>} {staff&&['owner','cashier'].includes(logged)&&<ReviewQueue rows={queue} run={run} refresh={history}/>} {staff&&['owner','catalog'].includes(logged)&&<CatalogImport ru={ru}/>}
- {!staff&&screen==='shop'&&<><section className="intro"><small>OLTIARIQ · MAXFUN MARKET</small><h1>{t('Bugun nima xarid qilamiz?','Что купим сегодня?')}</h1><p>{t('Do‘kondan olib ketish · Naqd to‘lov','Самовывоз · Оплата наличными')}</p></section><input aria-label={t('Qidirish','Поиск')} placeholder={t('Mahsulot qidirish...','Найти товар...')} value={q} onChange={e=>{Q(e.target.value);O(0)}}/><div className="grid">{products.map(p=><article key={p.id}><small>{t('Mahsulot','Товар')}</small><h2>{ru?p.name_ru||p.name_uz:p.name_uz}</h2><strong>{money(p.price)}</strong>{qty(p)}</article>)}</div>{!products.length&&<p>{t('Mahsulot topilmadi','Товары не найдены')}</p>}<div>{offset>0&&<button onClick={()=>O(offset-24)}>←</button>}{products.length===24&&<button onClick={()=>O(offset+24)}>{t('Keyingi','Далее')} →</button>}</div></>}
+ {staff&&logged&&<button onClick={()=>run(async()=>{await api('logout',{});L('');H([]);QPay([])})}>{t('Chiqish','Выйти')}</button>}{staff&&['owner','catalog'].includes(logged)&&<><QuickProduct ru={ru}/><CatalogImport ru={ru}/></>}{staff&&logged==='owner'&&<Employees run={run}/>} {staff&&['owner','cashier'].includes(logged)&&<ReviewQueue rows={queue} run={run} refresh={history}/>}
+ {!staff&&screen==='shop'&&<><section className="intro"><small>OLTIARIQ · MAXFUN MARKET</small><h1>{t('Bugun nima xarid qilamiz?','Что купим сегодня?')}</h1><p>{t('Do‘kondan olib ketish · Naqd to‘lov','Самовывоз · Оплата наличными')}</p></section><input aria-label={t('Qidirish','Поиск')} placeholder={t('Mahsulot qidirish...','Найти товар...')} value={q} onChange={e=>{Q(e.target.value);O(0)}}/><div className="grid">{products.map(p=><article key={p.id}>{p.has_photo&&<img className="catalog-photo" src={photoUrl(p.id)} loading="lazy" decoding="async" alt={ru?p.name_ru||p.name_uz:p.name_uz}/>}<small>{p.stock>0?t('Mahsulot','Товар'):t('Hozircha yo‘q','Нет в наличии')}</small><h2>{ru?p.name_ru||p.name_uz:p.name_uz}</h2><strong>{money(p.price)}</strong>{qty(p)}</article>)}</div>{!products.length&&<p>{t('Mahsulot topilmadi','Товары не найдены')}</p>}<div>{offset>0&&<button onClick={()=>O(offset-24)}>←</button>}{products.length===24&&<button onClick={()=>O(offset+24)}>{t('Keyingi','Далее')} →</button>}</div></>}
  {!staff&&screen==='cart'&&<><h1>{t('Savat','Корзина')}</h1>{entries.map(({p})=><article key={p.id}><h2>{ru?p.name_ru:p.name_uz}</h2>{qty(p)}</article>)}{!entries.length?<p>{t('Savat bo‘sh','Корзина пуста')}</p>:<form onSubmit={e=>{e.preventDefault();run(async()=>{
  if(!review){R(await api('checkout/quote',{items}));return}
  const payload={items,total:review.total,name,phone,payment_method:method};const serialized=JSON.stringify(payload);

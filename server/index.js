@@ -1,5 +1,5 @@
 import {mountTelegram} from './telegram.js';
-import {mountCatalog} from './catalog.js';
+import {mountCatalog,mountPublicProductPhotos} from './catalog.js';
 import express from 'express';
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {z} from 'zod';
@@ -14,7 +14,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 const fail=(status,code)=>{throw Object.assign(Error(code),{status,code})};
 app.disable('x-powered-by');
 app.use((req,res,next)=>{
-  res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self'; frame-ancestors 'self' https://web.telegram.org"});
+  res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'self' https://web.telegram.org"});
   if(req.path.startsWith('/api'))res.set('Cache-Control','no-store');
   if(req.method==='POST' && (!req.is('application/json') || req.headers.origin && req.headers.origin!==(process.env.PUBLIC_BASE_URL||'http://'+req.get('host'))))return res.status(403).json({error:'origin'});
   next();
@@ -43,10 +43,11 @@ mountStaffLogin(api,db,session,(req,res,next)=>{
  const attempt=attempts.get(req.ip)||{n:0,until:Date.now()+60000};attempts.set(req.ip,attempt);
  if(++attempt.n>10)fail(429,'retry_later');next();
 });
+mountPublicProductPhotos(api,db);
 api.get('/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
- res.json((await db.query("SELECT * FROM products WHERE name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2 ORDER BY sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset])).rows);
+ res.json((await db.query("SELECT p.*, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2 ORDER BY sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset])).rows);
 });
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
 api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});
