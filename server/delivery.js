@@ -1,3 +1,4 @@
+import {randomInt,randomUUID} from 'node:crypto';
 import {guardOrderStaff} from './staff-dispatch.js';
 import {z} from 'zod';
 
@@ -36,7 +37,7 @@ export async function saveDelivery(tx,orderId,shipping,quote){
 export async function getDeliveries(db,ids,{staff=false}={}){
  if(!ids.length)return new Map();
  const rows=(await db.query('SELECT * FROM deliveries WHERE order_id=ANY($1::uuid[])',[ids])).rows;
- return new Map(rows.map(r=>[r.order_id,staff?staffStatus(r):publicStatus(r)]));
+ return new Map(rows.map(r=>[r.order_id,staff?staffStatus(r):{...publicStatus(r),...(r.status==='onroad'&&r.handover_pin?{handover_pin:r.handover_pin}:{})}]));
 }
 export async function cancelDelivery(tx,id){
  const row=(await tx.query('SELECT status FROM deliveries WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
@@ -60,7 +61,7 @@ export async function driverFeed(db,tg){
  return db.transaction(async tx=>{
   const driver=driverSummary((await tx.query('SELECT * FROM delivery_drivers WHERE telegram_id=$1 FOR UPDATE',[id])).rows[0]);
   if(!driver?.approved)return {driver,offers:[],assigned:[]};
-  const offers=(await tx.query(`SELECT d.order_id,d.status,d.fee,d.customer_pays_taxi FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.status='offered' AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`)).rows.map(publicStatus);
+  const offers=(await tx.query(`SELECT d.order_id,d.status,d.fee,d.customer_pays_taxi FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.status='offered' AND NOT EXISTS (SELECT 1 FROM delivery_reassignments x WHERE x.order_id=d.order_id AND x.previous_driver=$1) AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`,[id])).rows.map(publicStatus);
   const assigned=(await tx.query(`SELECT d.*,o.name,o.phone,o.total,o.payment_method FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.driver_id=$1 AND d.status IN ('assigned','picked_up','onroad') AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`,[id])).rows.map(driverStatus);
   return {driver,offers,assigned};
  });
@@ -92,22 +93,34 @@ export async function driverAccept(db,tg,orderId){
   await approvedDriver(tx,id);
   if(o.status!=='ready'||!(await canDispatchDelivery(tx,o,d)))fail(409,'delivery_not_ready');
   if(d.status==='assigned'&&String(d.driver_id)===id)return driverStatus({...o,...d});
-  if(d.status!=='offered')fail(409,'delivery_not_offered');
-  const assigned=(await tx.query("UPDATE deliveries SET status='assigned',driver_id=$2,updated_at=now() WHERE order_id=$1 RETURNING *",[order,id])).rows[0];
+  if(d.status!=='offered'||(await tx.query('SELECT 1 FROM delivery_reassignments WHERE order_id=$1 AND previous_driver=$2 LIMIT 1',[order,id])).rows.length)fail(409,'delivery_not_offered');
+  const assigned=(await tx.query("UPDATE deliveries SET status='assigned',driver_id=$2,handover_pin=$3,pin_failures=0,pin_retry_at=NULL,updated_at=now() WHERE order_id=$1 RETURNING *",[order,id,String(randomInt(100000,1000000))])).rows[0];
   return driverStatus({...o,...assigned});
  });
 }
 const transitions={pickup:['assigned','picked_up'],onroad:['picked_up','onroad'],delivered:['onroad','delivered']};
-export async function driverAdvance(db,tg,orderId,action){
+export async function driverAdvance(db,tg,orderId,action,proof){
  const id=tgId(tg),order=uuid(orderId);
  const [old,next]=transitions[z.enum(['pickup','onroad','delivered']).parse(action)];
- return db.transaction(async tx=>{
+ const outcome=await db.transaction(async tx=>{
   const o=await lockOrder(tx,order),d=await lockDelivery(tx,order);
   await approvedDriver(tx,id);
   if(String(d.driver_id)!==id)fail(403,'delivery_not_assigned');
   if(!(await canDispatchDelivery(tx,o,d)))fail(409,'delivery_not_ready');
   if(d.status===next&&(o.status==='ready'||(next==='delivered'&&o.status==='collected')))return next==='delivered'?publicStatus(d):driverStatus({...o,...d});
   if(o.status!=='ready'||d.status!==old)fail(409,'delivery_transition');
+  if(next==='delivered'){
+   const check=z.object({pin:z.string().regex(/^\d{6}$/),cash:z.number().int().nonnegative().safe()}).parse(proof);
+   if(d.pin_retry_at&&new Date(d.pin_retry_at)>new Date())fail(429,'pin_retry_later');
+   if(!d.handover_pin||d.handover_pin!==check.pin){
+    await tx.query("UPDATE deliveries SET pin_failures=pin_failures+1,pin_retry_at=CASE WHEN (pin_failures+1)%5=0 THEN now()+interval '15 minutes' ELSE NULL END WHERE order_id=$1",[order]);
+    return {badPin:true};
+   }
+   const due=o.payment_method==='cash'?Number(o.total):0;
+   if(check.cash!==due)fail(409,'cash_mismatch');
+   if(due)await tx.query("INSERT INTO delivery_cash_entries(id,order_id,driver_id,kind,amount) VALUES ($1,$2,$3,'collection',$4)",[randomUUID(),order,id,due]);
+   await tx.query('UPDATE deliveries SET handover_pin=NULL WHERE order_id=$1',[order]);
+  }
   const updated=(await tx.query('UPDATE deliveries SET status=$2,updated_at=now() WHERE order_id=$1 RETURNING *',[order,next])).rows[0];
   if(next==='delivered'){
    await tx.query("UPDATE orders SET status='collected' WHERE id=$1",[order]);
@@ -116,6 +129,8 @@ export async function driverAdvance(db,tg,orderId,action){
   }
   return driverStatus({...o,...updated});
  });
+ if(outcome.badPin)fail(400,'invalid_pin');
+ return outcome;
 }
 export function mountDeliveryPublic(api,db){
  api.get('/delivery/options',async(_req,res)=>{
@@ -124,6 +139,32 @@ export function mountDeliveryPublic(api,db){
  });
 }
 export function mountDeliveryStaff(api,db,notifyOffer){
+ api.post('/staff/orders/:id/delivery/reassign',async(req,res)=>{
+  requireOwner(req);const order=uuid(req.params.id);
+  const expected=tgId(req.body.previous_driver);
+  await db.transaction(async tx=>{
+   await lockOrder(tx,order);const d=await lockDelivery(tx,order);
+   if(d.status!=='assigned'||String(d.driver_id)!==expected)fail(409,'assignment_changed');
+   await tx.query('INSERT INTO delivery_reassignments(order_id,previous_driver,employee_id) VALUES ($1,$2,$3)',[order,expected,req.session.employee_id]);
+   await tx.query("UPDATE deliveries SET status='offered',driver_id=NULL,handover_pin=NULL,updated_at=now() WHERE order_id=$1",[order]);
+   await tx.query('DELETE FROM driver_qr_tickets WHERE order_id=$1',[order]);
+  });res.json({status:'offered'});
+ });
+ api.get('/staff/delivery/balances',async(req,res)=>{
+  requireOwner(req);res.json((await db.query(`SELECT order_id,driver_id,sum(CASE WHEN kind='collection' THEN amount ELSE -amount END) AS remaining FROM delivery_cash_entries GROUP BY order_id,driver_id HAVING sum(CASE WHEN kind='collection' THEN amount ELSE -amount END)>0 ORDER BY min(created_at) LIMIT 100`)).rows);
+ });
+ api.post('/staff/delivery/settle/:id',async(req,res)=>{
+  requireOwner(req);const order=uuid(req.params.id);
+  const v=z.object({key:z.uuid(),amount:z.number().int().positive().safe(),expected:z.number().int().positive().safe(),received:z.literal(true)}).strict().parse(req.body);
+  await db.transaction(async tx=>{
+   const d=await lockDelivery(tx,order);
+   const prior=(await tx.query('SELECT * FROM delivery_cash_entries WHERE id=$1',[v.key])).rows[0];
+   if(prior){if(prior.kind!=='settlement'||prior.order_id!==order||Number(prior.amount)!==v.amount||prior.employee_id!==req.session.employee_id)fail(409,'key_conflict');return}
+   const balance=Number((await tx.query("SELECT COALESCE(sum(CASE WHEN kind='collection' THEN amount ELSE -amount END),0) AS balance FROM delivery_cash_entries WHERE order_id=$1",[order])).rows[0].balance);
+   if(d.status!=='delivered'||balance!==v.expected||v.amount>balance)fail(409,'balance_changed');
+   await tx.query("INSERT INTO delivery_cash_entries(id,order_id,driver_id,kind,amount,employee_id) VALUES ($1,$2,$3,'settlement',$4,$5)",[v.key,order,d.driver_id,v.amount,req.session.employee_id]);
+  });res.json({ok:true});
+ });
  api.get('/staff/delivery/settings',async(req,res)=>{
   requireOwner(req);res.json(await settings(db));
  });

@@ -70,6 +70,8 @@ test('accepted card exposes private assigned details, completion reply omits the
  assert.ok(h.replies.at(-1)[0].includes(order.address));
  assert.equal(h.replies.at(-1)[1].protect_content,true);
  await h.callback(h.context(),'taxi:delivered:'+orderId);
+ assert.ok(h.replies.at(-1)[0].includes('/handover'));
+ await h.commands.get('handover')({...h.context(),message:{text:'/handover '+orderId+' 123456 57000'}});
  assert.ok(h.replies.at(-1)[0].includes('Yetkazildi'));
  assert.ok(!h.replies.at(-1)[0].includes(order.address));
 });

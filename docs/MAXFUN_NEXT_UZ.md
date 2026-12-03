@@ -7,3 +7,11 @@
 - Botda mijoz `/offers_on` bilan aksiya xabarlariga yoziladi yoki `/offers_off` bilan to‘xtatadi. Ega shaxsiy bot chatida `/broadcast` orqali amaldagi aksiyani yoki to‘plamni tanlaydi, matnni ko‘radi va alohida tasdiqlaydi. Yozilmagan mijozlarga reklama yuborilmaydi. Amaldagi aksiya bo‘lmasa yuborish mumkin emas.
 - Yangi taxi buyurtmasida MAXFUN summasiga faqat mahsulot kiradi. Mijoz taxi safarini haydovchiga alohida to‘laydi; ilova oldindan safar narxini hisoblamaydi. Eski buyurtmalarning qayd etilgan summalari o‘zgarmaydi. Xaridorga qarz daftari tanlovi ko‘rsatilmaydi. Alohida raqamli qarz daftari qo‘shilmagan.
 - Qo‘lda CLICK rejimi faqat do‘kon tasdiqlagan mahsulot va narxdan keyin o‘z buyurtmasida to‘lov ko‘rsatmasini beradi. Haqiqiy rekvizitlar ommaviy kod yoki APK’ga kiritilmaydi. Chek rasmlari yopiq bazada saqlanishi mumkin; ularni faqat vakolatli kassa egasi ochadi. Kassa egasi tushumni mustaqil tekshiradi; chek rasmi o‘zi yetarli dalil emas. Onlayn merchant integratsiyasi emas.
+
+### Aksiyani 10:00 ga rejalash
+Egasi bot bilan shaxsiy suhbatda /broadcast buyrug‘ini ochadi, faol aksiyani tanlaydi va xabar matnini tekshiradi. «10:00 Toshkent» eng yaqin kelgusi 10:00 uchun bir martalik tasdiq beradi. Bir tongga bitta xabar rejalash mumkin. 10:30 gacha jo‘natilmagan xabar keyin yuborilmaydi. Muddati tugagan yoki o‘zgargan xabar o‘tkazib yuboriladi. Xaridor /offers_on orqali o‘zi obuna bo‘ladi va xabardagi bekor qilish tugmasi yoki /offers_off orqali chiqadi. Android push ulanmagan.
+
+### Yetkazish va hisob-kitob
+Haydovchi yo‘lga chiqqanda xaridor shaxsiy /orders yoki buyurtmalar sahifasida PIN ko‘radi. Uni faqat mahsulotni olganda aytadi. Haydovchi botning shaxsiy suhbatida «Yetkazdim» tugmasini bosib, ko‘rsatilgan /handover buyrug‘iga PIN va do‘kon uchun amalda olingan summani kiritadi. Tasdiqlangan CLICK uchun 0 kiriting. Taxi yo‘l haqi mijoz va haydovchi o‘rtasida alohida qoladi. Besh noto‘g‘ri koddan so‘ng 15 daqiqa kutish kerak.
+
+Egasi faqat haydovchi mahsulotni olib ketishidan oldin buyurtmani boshqa tasdiqlangan haydovchilarga qayta ochishi mumkin. Ular /driver orqali taklifni ko‘radi. Do‘kon egasi Business → Yetkazish va haydovchilar bo‘limida qaytarilgan pulni sanab, to‘liq yoki qisman qabul qilishni tasdiqlaydi. Haydovchi /taxi_balance orqali o‘z qoldig‘i va oxirgi o‘nta yozuvini ko‘radi.

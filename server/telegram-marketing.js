@@ -23,7 +23,7 @@ export async function setOfferConsent(db,id,enabled){
 export async function runMarketingBatch(db,telegram,loadOffers,{limit=3}={}){
  const candidates=(await db.query(`SELECT d.campaign_id,d.telegram_id,c.offer_type,c.offer_id,c.promotional_text,c.public_url
   FROM telegram_offer_deliveries d JOIN telegram_offer_campaigns c ON c.id=d.campaign_id
-  WHERE d.state='pending' AND c.confirmed_at IS NOT NULL AND c.expires_at>now()
+  WHERE d.state='pending' AND c.confirmed_at IS NOT NULL AND c.expires_at>now() AND (c.scheduled_at IS NULL OR c.scheduled_at<=now())
   ORDER BY c.confirmed_at,d.telegram_id LIMIT $1`,[limit])).rows;
  if(!candidates.length)return 0;
  const current=await loadOffers(db);
@@ -38,7 +38,7 @@ export async function runMarketingBatch(db,telegram,loadOffers,{limit=3}={}){
   const claim=(await db.query(`UPDATE telegram_offer_deliveries d SET state='attempted',attempted_at=now()
    FROM telegram_offer_campaigns c,telegram_offer_preferences p,employees e,staff_telegram_links l
    WHERE d.campaign_id=$1 AND d.telegram_id=$2 AND d.state='pending' AND c.id=d.campaign_id
-     AND c.confirmed_at IS NOT NULL AND c.expires_at>now()
+     AND c.confirmed_at IS NOT NULL AND c.expires_at>now() AND (c.scheduled_at IS NULL OR c.scheduled_at<=now())
      AND p.telegram_id=d.telegram_id AND p.enabled AND p.consent_id=d.consent_id
      AND e.id=c.owner_id AND e.active AND e.role='owner' AND l.employee_id=e.id AND l.telegram_id=c.owner_telegram_id
    RETURNING d.telegram_id`,[row.campaign_id,row.telegram_id])).rows[0];
@@ -126,19 +126,26 @@ export function mountTelegramMarketing(bot,db,{loadOffers,publicOrigin,enabled=f
   return ctx.reply([choose(ctx,'Xabar ko‘rinishi','Предпросмотр'),caption,url,
    choose(ctx,'Hozir obuna bo‘lganlar: ','Сейчас подписано: ')+count,
    choose(ctx,'10 daqiqa ichida tasdiqlasangiz, faqat obunachilarga yuboriladi.','Подтвердите в течение 10 минут. Сообщение получат только подписчики.')].join('\n'),
-   {...opts([[{text:choose(ctx,'Yuborishni tasdiqlash','Подтвердить рассылку'),callback_data:'offers:send:'+campaign}]]),link_preview_options:{is_disabled:true},protect_content:true});
+   {...opts([[{text:choose(ctx,'10:00 Toshkent · rejalash','Назначить на 10:00 Ташкента'),callback_data:'offers:plan:'+campaign}],[{text:choose(ctx,'Hozir yuborish','Отправить сейчас'),callback_data:'offers:send:'+campaign}]]),link_preview_options:{is_disabled:true},protect_content:true});
  }));
- bot.action(/^offers:send:([0-9a-f-]{36})$/,ownerAction(async(ctx,id,owner)=>{
+ bot.action(/^offers:(send|plan):([0-9a-f-]{36})$/,ownerAction(async(ctx,id,owner)=>{
   await ack(ctx);
-  if(!uuid.test(ctx.match[1]))return;
+  if(!uuid.test(ctx.match[2]))return;
+  const scheduled=ctx.match[1]==='plan';
   const queued=await db.transaction(async tx=>{
    const c=(await tx.query(`SELECT c.* FROM telegram_offer_campaigns c JOIN employees e ON e.id=c.owner_id JOIN staff_telegram_links l ON l.employee_id=e.id
     WHERE c.id=$1 AND c.owner_id=$2 AND c.owner_telegram_id=$3 AND l.telegram_id=$3 AND e.role='owner' AND e.active
-     AND c.expires_at>now() AND c.confirmed_at IS NULL FOR UPDATE OF c,e`,[ctx.match[1],owner.id,id])).rows[0];
+     AND c.expires_at>now() AND c.confirmed_at IS NULL FOR UPDATE OF c,e`,[ctx.match[2],owner.id,id])).rows[0];
    if(!c)return null;
    const offer=selectOffer(await loadOffers(tx),c.offer_type,c.offer_id);
    if(!acceptable(offer)||promoCaption(c.offer_type,offer)!==c.promotional_text)return null;
-   await tx.query("UPDATE telegram_offer_campaigns SET confirmed_at=now(),expires_at=now()+interval '12 hours' WHERE id=$1",[c.id]);
+   if(scheduled){
+    // One approved offer per morning across all owners and worker replicas.
+    await tx.query('SELECT pg_advisory_xact_lock(610058)');
+    const slot=(await tx.query(`SELECT ((local_day+CASE WHEN local_time>=time '10:00' THEN 1 ELSE 0 END)+time '10:00') AT TIME ZONE 'Asia/Tashkent' AS at FROM (SELECT (now() AT TIME ZONE 'Asia/Tashkent')::date AS local_day,(now() AT TIME ZONE 'Asia/Tashkent')::time AS local_time) clock`)).rows[0].at;
+    if((await tx.query('SELECT 1 FROM telegram_offer_campaigns WHERE scheduled_at=$1',[slot])).rows.length)return null;
+    await tx.query("UPDATE telegram_offer_campaigns SET confirmed_at=now(),scheduled_at=$2,expires_at=$2::timestamptz+interval '30 minutes' WHERE id=$1",[c.id,slot]);
+   }else await tx.query("UPDATE telegram_offer_campaigns SET confirmed_at=now(),expires_at=now()+interval '12 hours' WHERE id=$1",[c.id]);
    return (await tx.query(`INSERT INTO telegram_offer_deliveries(campaign_id,telegram_id,consent_id)
     SELECT $1,telegram_id,consent_id FROM telegram_offer_preferences WHERE enabled AND changed_at<=now()
     RETURNING telegram_id`,[c.id])).rows.length;
@@ -146,6 +153,7 @@ export function mountTelegramMarketing(bot,db,{loadOffers,publicOrigin,enabled=f
   void wake();
   return ctx.reply(queued===null
    ?choose(ctx,'Xabar avval tasdiqlangan, eskirgan yoki aksiya o‘zgargan. /broadcast orqali yangisini tayyorlang.','Рассылка уже подтверждена, истекла или акция изменилась. Создайте новую командой /broadcast.')
+   :scheduled?choose(ctx,'Toshkent vaqti bilan keyingi 10:00 ga rejalandi. Obunachilar: ','Запланировано на ближайшие 10:00 Ташкента. Подписчиков: ')+queued
    :choose(ctx,'Jo‘natish navbatidagi obunachilar: ','Подписчиков в очереди: ')+queued);
  }));
  return {start,stop,settingsButton:c=>({text:choose(c,'Aksiya xabarlari','Уведомления об акциях'),callback_data:'offers:settings'})};

@@ -10,14 +10,15 @@ import {cancelDelivery,deliveryQuote,driverAccept,driverAdvance,driverFeed,drive
 test('delivery protects address, assigns one approved taxi and records completion once',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','026_customer_paid_taxi.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','013_driver_qr.sql','026_customer_paid_taxi.sql','029_delivery_handover.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  await db.exec(`INSERT INTO telegram_customers(id,phone) VALUES (100,'+998000000001'),(101,'+998000000002'),(102,NULL);
  INSERT INTO sessions(digest,staff,expires) VALUES ('customer',false,now()+interval '1 day')`);
+ const owner=randomUUID();await db.query("INSERT INTO employees VALUES ($1,'qa-owner','unused','owner',true)",[owner]);
  const app=express(),notifications=[];
  app.use(express.json());
- app.use((req,res,next)=>{req.session={role:req.get('x-test-role')};next()});
+ app.use((req,res,next)=>{req.session={role:req.get('x-test-role'),employee_id:req.path.endsWith('/reassign')||req.path.includes('/settle/')?owner:null};next()});
  mountDeliveryPublic(app,db);
  mountDeliveryStaff(app,db,async(...args)=>{notifications.push(args);return {sent:2,failed:0}});
  app.use((err,req,res,next)=>res.status(err.status||400).json({code:err.code||'invalid'}));
@@ -79,19 +80,41 @@ test('delivery protects address, assigns one approved taxi and records completio
  assert.equal((await req(`/staff/delivery/drivers/${winner}`,{approved:false})).status,409);
  await driverAdvance(db,winner,id,'pickup');
  await driverAdvance(db,winner,id,'onroad');
- for(let i=0;i<2;i++)assert.deepEqual(await driverAdvance(db,winner,id,'delivered'),{...offered,status:'delivered'});
+ const proof={pin:(await getDeliveries(db,[id])).get(id).handover_pin,cash:15000};
+ assert.match(proof.pin,/^\d{6}$/);
+ assert.equal((await driverFeed(db,winner)).assigned[0].handover_pin,undefined);
+ await assert.rejects(driverAdvance(db,winner,id,'delivered',{...proof,pin:'000000'}),{code:'invalid_pin'});
+ for(let i=1;i<5;i++)await assert.rejects(driverAdvance(db,winner,id,'delivered',{...proof,pin:'000000'}),{code:'invalid_pin'});
+ await assert.rejects(driverAdvance(db,winner,id,'delivered',proof),{code:'pin_retry_later'});
+ await db.query("UPDATE deliveries SET pin_retry_at=now()-interval '1 minute' WHERE order_id=$1",[id]);
+ await assert.rejects(driverAdvance(db,winner,id,'delivered',{...proof,cash:14999}),{code:'cash_mismatch'});
+ for(let i=0;i<2;i++)assert.deepEqual(await driverAdvance(db,winner,id,'delivered',proof),{...offered,status:'delivered'});
  assert.equal((await db.query('SELECT status,delivery_fee FROM orders WHERE id=$1',[id])).rows[0].status,'collected');
  assert.equal((await db.query('SELECT status FROM order_events WHERE order_id=$1',[id])).rows.length,1);
  assert.deepEqual((await driverFeed(db,winner)).assigned,[]);
+ const settle='/staff/delivery/settle/'+id,part={amount:5000,expected:15000,received:true,key:randomUUID()};
+ assert.equal((await req(settle,part,'operator')).status,403);
+ assert.deepEqual((await Promise.all([req(settle,part),req(settle,part)])).map(r=>r.status),[200,200]);
+ assert.equal((await req(settle,{...part,key:randomUUID()})).status,409);
+ assert.equal(Number((await (await req('/staff/delivery/balances')).json())[0].remaining),10000);
+ assert.equal((await req(settle,{...part,amount:10000,expected:10000,key:randomUUID()})).status,200);
+ assert.deepEqual(await (await req('/staff/delivery/balances')).json(),[]);
  await db.query("UPDATE payments SET status='verified' WHERE order_id=$1",[click]);
  assert.equal((await req(offer(click),{})).status,200);
  const prepaid=await driverAccept(db,100,click);
  assert.equal(prepaid.collect_amount,0);
  assert.equal(prepaid.total,15000);
  assert.equal(prepaid.payment_method,'click');
- await driverAdvance(db,100,click,'pickup');
- await driverAdvance(db,100,click,'onroad');
- assert.equal((await driverAdvance(db,100,click,'delivered')).status,'delivered');
+ const reassign='/staff/orders/'+click+'/delivery/reassign';
+ assert.equal((await req(reassign,{previous_driver:'100'},'operator')).status,403);
+ assert.equal((await req(reassign,{previous_driver:'100'})).status,200);
+ assert.equal((await driverFeed(db,100)).assigned.length,0);
+ await assert.rejects(driverAccept(db,100,click),{code:'delivery_not_offered'});
+ await driverAccept(db,101,click);
+ await driverAdvance(db,101,click,'pickup');
+ assert.equal((await req(reassign,{previous_driver:'101'})).status,409);
+ await driverAdvance(db,101,click,'onroad');
+ assert.equal((await driverAdvance(db,101,click,'delivered',{pin:(await getDeliveries(db,[click])).get(click).handover_pin,cash:0})).status,'delivered');
  const cancelled=await order();
  await req(offer(cancelled),{});
  await db.transaction(tx=>cancelDelivery(tx,cancelled));

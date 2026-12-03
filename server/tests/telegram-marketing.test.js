@@ -8,7 +8,7 @@ import {mountTelegramMarketing,runMarketingBatch,setOfferConsent} from '../teleg
 test('only a linked owner can preview and approve; persisted subscriber delivery attempts never duplicate',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','012_staff_dispatch.sql','025_telegram_marketing.sql']){
+ for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','012_staff_dispatch.sql','025_telegram_marketing.sql','028_offer_schedule.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+f,import.meta.url),'utf8'));
  }
  const owner=randomUUID();
@@ -43,7 +43,8 @@ test('only a linked owner can preview and approve; persisted subscriber delivery
  const select=button();
  assert.ok(Buffer.byteLength(select)<=64);
  await callback(71,select);
- const confirm=button();
+ const plan=button();
+ const confirm=plan.replace("offers:plan:","offers:send:");
  assert.match(replies.at(-1)[0],/Synthetic active promotion/);
  assert.equal(await count('telegram_offer_deliveries'),0);
  await callback(72,confirm);
@@ -62,10 +63,29 @@ test('only a linked owner can preview and approve; persisted subscriber delivery
  const states=(await db.query('SELECT telegram_id,state FROM telegram_offer_deliveries ORDER BY telegram_id')).rows;
  assert.deepEqual(states.map(s=>s.state),['sent','skipped','failed']);
  await callback(71,select);
+ const timed=button();
+ await callback(71,timed);
+ const scheduled=(await db.query("SELECT id,to_char(scheduled_at AT TIME ZONE 'Asia/Tashkent','HH24:MI') AS hour FROM telegram_offer_campaigns WHERE scheduled_at IS NOT NULL")).rows;
+ assert.equal(scheduled.length,1);assert.equal(scheduled[0].hour,'10:00');
+ assert.equal(await runMarketingBatch(db,telegram,loadOffers),0);
+ await callback(71,select);
+ await callback(71,button());
+ assert.equal(await count('telegram_offer_deliveries'),6);
+ await commands.get('offers_off')(context(91));
+ await db.query("UPDATE telegram_offer_campaigns SET scheduled_at=now()-interval '1 minute' WHERE id=$1",[scheduled[0].id]);
+ await Promise.all([runMarketingBatch(db,telegram,loadOffers),runMarketingBatch(db,telegram,loadOffers)]);
+ assert.equal(sent.filter(s=>s[0]==='91').length,1);
+ assert.equal(sent.filter(s=>s[0]==='92').length,1);
+ await callback(71,select);
  const expired=button();
  active=false;
  await callback(71,expired);
- assert.equal(await count('telegram_offer_deliveries'),3);
+ assert.equal(await count('telegram_offer_deliveries'),6);
+ // Approval is insufficient if the published offer disappears before the morning slot.
+ active=true;await callback(71,select);await callback(71,button());
+ await db.query("UPDATE telegram_offer_campaigns SET scheduled_at=now()-interval '2 minutes' WHERE scheduled_at>now()");
+ active=false;const beforeSkip=sent.length;
+ await runMarketingBatch(db,telegram,loadOffers);assert.equal(sent.length,beforeSkip);
  await setOfferConsent(db,'91',false);
  assert.equal((await db.query('SELECT enabled FROM telegram_offer_preferences WHERE telegram_id=91')).rows[0].enabled,false);
 });
