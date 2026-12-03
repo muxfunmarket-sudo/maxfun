@@ -12,8 +12,10 @@ async function matches(value,encoded){const [salt,hex]=encoded.split(':');return
 export async function bootstrap(db){
  const user=process.env.OWNER_USERNAME,key=process.env.OWNER_PASSWORD;
  if(!user&&!key)return;
- username.parse(user);password.parse(key);
  if((await db.query("SELECT 1 FROM employees WHERE role='owner' LIMIT 1")).rows.length)return;
+ if(!username.safeParse(user).success||!password.safeParse(key).success){
+ console.warn(JSON.stringify({event:'owner_bootstrap_invalid_config'}));return;
+ }
  await db.transaction(async tx=>{
  await tx.query('SELECT pg_advisory_xact_lock(610043)');
  if(!(await tx.query("SELECT 1 FROM employees WHERE role='owner' LIMIT 1")).rows.length)
