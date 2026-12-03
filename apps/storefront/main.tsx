@@ -1,5 +1,7 @@
 import {VariantChooser,type Variant} from './VariantChooser';
 import {StaffLogin,StaffTabs,type StaffTab} from './StaffShell';
+import {CatalogOffersEditor} from './CatalogOffers';
+import {StoreHome} from './StoreHome';
 import {StaffLink} from './StaffLink';
 import {DeliveryLive} from './DeliveryLive';
 import {DeliveryFields,type Shipping,type DeliveryOptions} from './DeliveryFields';
@@ -12,10 +14,10 @@ import {CatalogImport} from './Import';
 import {QuickProduct} from './QuickProduct';
 import {UpdateNotice} from './UpdateNotice';
 import {Substitution,type Proposal,type OrderedLine} from './Substitution';
-import {categories,CategorySelect,CatalogArt,ManageCatalog} from './CatalogSections';
+import {CategorySelect,CatalogArt,ManageCatalog} from './CatalogSections';
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {CustomerNav,ShopEmpty,ShopHero,ShopIcon,ShopSkeleton,type CustomerScreen} from './CustomerUI';
+import {CustomerNav,CustomerProfile,ShopEmpty,ShopIcon,ShopSkeleton,shopCategories,readLocale,readTheme,localeNames,translate,type CustomerScreen,type CustomerLocale,type CustomerTheme} from './CustomerUI';
 import './style.css';
 import './customer.css';
 type Product={id:string,name_uz:string,name_ru:string,price:number,available?:boolean,stock?:number,has_photo?:boolean,photo_id?:string,variants?:Variant[],category?:string,sample?:boolean,sku?:string};
@@ -32,22 +34,35 @@ function restoreCart(){
  }
  return result;
 }
-const ru=localStorage.lang==='ru';
-const t=(uz:string,rus:string)=>ru?rus:uz;
-const money=(n:number)=>Number(n).toLocaleString('ru-RU')+t(' so‘m',' сум');
 const photoUrl=(id:string)=>{const path='/api/v1/products/'+id+'/photo';return native&&import.meta.env.VITE_API_BASE_URL?new URL(path,import.meta.env.VITE_API_BASE_URL).href:path};
-const labels:Record<string,string>={new:t('Yangi','Новый'),accepted:t('Qabul qilindi','Принят'),ready:t('Tayyor','Готов'),collected:t('Topshirildi','Выдан'),cancelled:t('Bekor qilindi','Отменён')};
 function App(){
  const staff=native?import.meta.env.VITE_MAXFUN_APP==='staff':location.pathname==='/business';
- const [staffTab,ST]=useState<StaffTab>(()=>new URLSearchParams(location.search).get('tab')==='create'?'create':'orders');
+ const [customerLocale,setLocale]=useState<CustomerLocale>(readLocale),[theme,setTheme]=useState<CustomerTheme>(readTheme);
+ const [systemDark,setSystemDark]=useState(()=>window.matchMedia('(prefers-color-scheme: dark)').matches);
+ const dark=theme==='dark'||theme==='system'&&systemDark;
+ useEffect(()=>{
+  const media=window.matchMedia('(prefers-color-scheme: dark)');
+  const sync=()=>setSystemDark(media.matches);
+  if(media.addEventListener){media.addEventListener('change',sync);return()=>media.removeEventListener('change',sync)}
+  media.addListener(sync);return()=>media.removeListener(sync);
+ },[]);
+ const locale=staff?(customerLocale==='ru'?'ru':'uz'):customerLocale,ru=locale==='ru';
+ const t=(uz:string,rus:string,en=uz)=>translate(locale,uz,rus,en);
+ const money=(n:number)=>new Intl.NumberFormat(t('ru-RU','ru-RU','en-US')).format(Number(n))+t(' so‘m',' сум',' UZS');
+ const labels:Record<string,string>={new:t('Yangi','Новый','New'),accepted:t('Qabul qilindi','Принят','Accepted'),ready:t('Tayyor','Готов','Ready'),collected:t('Topshirildi','Выдан','Collected'),cancelled:t('Bekor qilindi','Отменён','Cancelled')};
+ function chooseLocale(value:CustomerLocale){localStorage.lang=value;setLocale(value);}
+ function chooseTheme(value:CustomerTheme){localStorage.maxfunTheme=value;setTheme(value);}
+ useEffect(()=>{document.documentElement.lang=locale},[locale]);
+  const [staffTab,ST]=useState<StaffTab>(()=>new URLSearchParams(location.search).get('tab')==='create'?'create':'orders');
  const [staffLoading,SL]=useState(staff),[botName,BN]=useState(''),[orderFilter,OF]=useState<'active'|'all'>('active');
  const [linked,LT]=useState(false),[linkLoading,LL]=useState(native);
  const [products,P]=useState<Product[]>([]),[q,Q]=useState(''),[category,Y]=useState(''),[newCategory,NC]=useState('other'),[offset,O]=useState(0),[orders,H]=useState<Order[]>([]);
  const [cart,C]=useState<Record<string,{p:Product,n:number}>>(restoreCart);
- const [review,R]=useState<{total:number,delivery_fee?:number,lines:{id:string,name:string,quantity:number,price:number}[]}|null>(null);
+ const [review,R]=useState<{total:number,delivery_fee?:number,customer_pays_taxi?:boolean,lines:{id:string,name:string,quantity:number,price:number}[]}|null>(null);
  const [error,E]=useState(''),[busy,B]=useState(false),[logged,L]=useState(''),[screen,S]=useState<CustomerScreen>(()=>new URLSearchParams(location.search).get('tab')==='orders'?'history':'shop');
  const [catalogLoading,CL]=useState(true),[catalogError,CError]=useState(false),[catalogRetry,CR]=useState(0);
- const [name,N]=useState(''),[phone,F]=useState('');
+ const [name,N]=useState(''),[phone,F]=useState(''),[verifiedPhone,VP]=useState('');
+ const [identity,PI]=useState<{connected:boolean;display_name?:string|null;phone_verified?:boolean}>({connected:false});
  const checkoutLock=useRef(false);
  const staffOrderLocks=useRef(new Set<string>());
  const [updatingOrder,SO]=useState<string|null>(null);
@@ -56,7 +71,7 @@ function App(){
  const canWork=['owner','operator','employee'].includes(logged),canCreate=['owner','employee','catalog'].includes(logged),canManage=['owner','catalog','cashier'].includes(logged);
  const activeOrders=orders.filter(o=>!['cancelled','collected'].includes(o.status)&&o.delivery?.status!=='delivered');
  const visibleOrders=staff&&orderFilter==='active'?activeOrders:orders;
- function updateShipping(value:Shipping){Ship(value);R(null);CHE('');if(value.mode==='delivery')M('cash')}
+ function updateShipping(value:Shipping){Ship(value);R(null);CHE('')}
  async function deliveryChoices(){try{DO(await api('delivery/options'))}catch{DO({enabled:false,fee:0})}}
 
  useEffect(()=>initNative(()=>{if(staff&&staffTab!=='orders')ST('orders');else if(staff||screen==='shop')void NativeApp.minimizeApp();else S('shop')}),[screen,staffTab]);
@@ -95,12 +110,19 @@ function App(){
   try{await run(async()=>{await api('staff/orders/'+id+'/status',{status});await history()})}
   finally{staffOrderLocks.current.delete(id);SO(null)}
  }
- async function loadShop(){await deliveryChoices();CE((await api('payment-options')).click);await history()}
+ async function loadShop(){
+  await Promise.all([
+   deliveryChoices(),
+   api('payment-options').then(value=>CE(value.click)),
+   history(),
+   api('auth/profile').then(value=>{if(value&&typeof value.connected==='boolean'){PI(value);if(typeof value.display_name==='string')N(current=>current||value.display_name)}}).catch(()=>{}),
+  ]);
+ }
  useEffect(()=>{
  if(staff)return;
  if(native){void run(async()=>{
  try{await restoreNativeSession();const result=await api('auth/android/status');
- if(result.linked){LT(true);if(/^\+998\d{9}$/.test(result.phone))F(result.phone);await loadShop()}
+ if(result.linked){LT(true);if(typeof result.display_name==='string')PI({connected:true,display_name:result.display_name,phone_verified:true});if(/^\+998\d{9}$/.test(result.phone)){F(result.phone);VP(result.phone);}await loadShop()}
  else await clearNativeSession();
  }finally{LL(false)}
  });return;}
@@ -139,55 +161,57 @@ function App(){
  function qty(p:Product){
   const n=cart[p.id]?.n||0,available=p.available??(p.stock||0)>0;
   return <div className={'qty mf-qty'+(n?' has-items':'')}>
-   {n>0&&<><button type="button" aria-label={t('Kamaytirish','Уменьшить')} disabled={checkoutPending} onClick={()=>change(p,-1)}>−</button><b key={n} aria-live="polite">{n}</b></>}
-   <button type="button" aria-label={n&&available&&!p.sample?t('Ko‘paytirish','Увеличить'):undefined} disabled={checkoutPending||p.sample||!available||n>=999} onClick={()=>change(p,1)}>{p.sample?t('Sotuvga chiqmagan','Не в продаже'):!available?t('Vaqtincha yopiq','Временно недоступен'):n?'+':<><ShopIcon name="plus"/>{t('Savatga','В корзину')}</>}</button>
+   {n>0&&<><button type="button" aria-label={t('Kamaytirish','Уменьшить','Decrease')} disabled={checkoutPending} onClick={()=>change(p,-1)}>−</button><b key={n} aria-live="polite">{n}</b></>}
+   <button type="button" aria-label={n&&available&&!p.sample?t('Ko‘paytirish','Увеличить','Increase'):undefined} disabled={checkoutPending||p.sample||!available||n>=999} onClick={()=>change(p,1)}>{p.sample?t('Sotuvga chiqmagan','Не в продаже','Not for sale'):!available?t('Vaqtincha yopiq','Временно недоступен','Temporarily unavailable'):n?'+':<><ShopIcon name="plus"/>{t('Savatga','В корзину','Add to cart')}</>}</button>
   </div>;
  }
  const count=items.reduce((sum,i)=>sum+i.quantity,0),subtotal=entries.reduce((sum,l)=>sum+l.p.price*l.n,0);
- if(native&&!staff&&!linked)return <main className="customer-shell customer-polish mf-native-access"><img src="/maxfun.svg" alt="MAXFUN" width="132" height="40"/>
- {linkLoading?<p>{t('Hisob tekshirilmoqda…','Проверяем аккаунт…')}</p>:<NativeLink ru={ru} onLinked={value=>{if(/^\+998\d{9}$/.test(value))F(value);LT(true);void run(loadShop)}}/>}
- <OptionalPermissions ru={ru}/><UpdateNotice ru={ru}/></main>;
- return <main className={staff?'business-shell':'customer-shell customer-polish'}><header><a href={staff?(native?"/":"/business"):"/"}><img src="/maxfun.svg" alt="MAXFUN" width="132" height="40"/></a><small>{staff?'BUSINESS':'MARKET · 24/7'}</small><button className={staff?undefined:"mf-language"} onClick={()=>{localStorage.lang=ru?'uz':'ru';location.reload()}}>{!staff&&<ShopIcon name="globe"/>}{ru?'O‘zbekcha':'Русский'}</button></header>
- {native&&!staff&&<><UpdateNotice ru={ru}/><details className="mf-account"><summary>{t("Hisob sozlamalari","Настройки аккаунта")}</summary><button onClick={()=>void run(async()=>{try{await api('logout',{})}finally{await clearNativeSession();LT(false);F('');H([]);C({});delete localStorage.cart}})}>{t('Hisobdan chiqish','Выйти из аккаунта')}</button><OptionalPermissions ru={ru}/></details></>}
- {error&&<p role="alert">{error==='staff_not_appointed'?t('Do‘kon egasi bu Telegram hisobiga hali ruxsat bermagan.','Владелец ещё не дал этому аккаунту Telegram доступ.'):error==='order_claimed'?t('Bu buyurtmani boshqa xodim oldi.','Заказ уже взял другой сотрудник.'):t('Amal bajarilmadi. Qayta tekshiring.','Не удалось выполнить действие. Проверьте данные.')}{error==='order_claimed'?'':' ('+error+')'}</p>}
+ if(native&&!staff&&!linked)return <main className="customer-shell customer-polish mf-native-access" data-theme={theme} data-resolved-theme={dark?'dark':'light'}><header><a className="mf-brand-link" href="/"><img src="/maxfun-mark.svg" alt="" width="40" height="40"/><b>MAXFUN</b></a><select className="mf-language" aria-label={t("Ilova tili","Язык приложения","App language")} value={locale} onChange={e=>chooseLocale(e.target.value as CustomerLocale)}>{(Object.keys(localeNames) as CustomerLocale[]).map(id=><option lang={id} key={id} value={id}>{localeNames[id]}</option>)}</select></header>
+ {linkLoading?<p>{t('Hisob tekshirilmoqda…','Проверяем аккаунт…','Checking your account…')}</p>:<NativeLink ru={ru} locale={locale} onLinked={(value,displayName)=>{if(/^\+998\d{9}$/.test(value)){F(value);VP(value);}if(displayName){N(displayName);PI({connected:true,display_name:displayName,phone_verified:true})}LT(true);void run(loadShop)}}/>}
+ <UpdateNotice ru={ru}/></main>;
+ return <main className={staff?'business-shell':'customer-shell customer-polish'} data-theme={staff?undefined:theme} data-resolved-theme={staff?undefined:dark?'dark':'light'}><header><a className="mf-brand-link" href={staff?(native?"/":"/business"):"/"}><img src={staff?"/maxfun-business-mark.svg":"/maxfun-mark.svg"} alt="" width="40" height="40"/><b>MAXFUN</b></a><small>{staff?'BUSINESS':'MARKET · 24/7'}</small>
+ {staff?<button type="button" onClick={()=>chooseLocale(ru?'uz':'ru')}>{ru?'O‘zbekcha':'Русский'}</button>:<button type="button" className="mf-language mf-language-icon" aria-label={t('Til sozlamalari','Настройки языка','Language settings')} onClick={()=>go('profile')}><ShopIcon name="globe"/><span>{locale.toUpperCase()}</span></button>}</header>
+ {native&&!staff&&<><UpdateNotice ru={ru}/><OptionalPermissions ru={ru} locale={locale}/></>}
+  {error&&<p role="alert">{error==='staff_not_appointed'?t('Do‘kon egasi bu Telegram hisobiga hali ruxsat bermagan.','Владелец ещё не дал этому аккаунту Telegram доступ.'):error==='order_claimed'?t('Bu buyurtmani boshqa xodim oldi.','Заказ уже взял другой сотрудник.'):t('Amal bajarilmadi. Qayta tekshiring.','Не удалось выполнить действие. Проверьте данные.','Something went wrong. Please try again.')}</p>}
  {staff?<><div className="staff-title"><div><small>{t('DO‘KON ISH JOYI','РАБОЧЕЕ ПРОСТРАНСТВО')}</small><h1>MAXFUN Business</h1></div>
  {logged&&<button className="staff-signout" onClick={()=>run(async()=>{try{await api('logout',{})}finally{if(native)await clearNativeSession();L('');H([]);QPay([])}})}>{t('Chiqish','Выйти')}</button>}</div>
- {!logged?<StaffLogin t={t} busy={busy} checking={staffLoading} isNative={native} bot={botName} run={run} nativeLink={<NativeLink ru={ru} onLinked={()=>void run(finishStaffAndroid)}/>} onLogin={async(username,password)=>{const result=await api('staff/login',{username,password});await enableStaff(result.role)}}/>:
- <StaffTabs t={t} tab={staffTab} update={v=>{tap();ST(v);if(v==='orders')void run(history)}} manage={canManage} orders={canWork} create={canCreate} count={activeOrders.filter(o=>o.status==='new').length}/>}</>:<CustomerNav ru={ru} screen={screen} count={count} select={go}/> }
+ {!logged?<StaffLogin t={t} busy={busy} checking={staffLoading} isNative={native} bot={botName} run={run} nativeLink={<NativeLink staff ru={ru} onLinked={()=>void run(finishStaffAndroid)}/>} onLogin={async(username,password)=>{const result=await api('staff/login',{username,password});await enableStaff(result.role)}}/>:
+ <StaffTabs t={t} tab={staffTab} update={v=>{tap();ST(v);if(v==='orders')void run(history)}} manage={canManage} orders={canWork} create={canCreate} count={activeOrders.filter(o=>o.status==='new').length}/>}</>:<CustomerNav locale={locale} screen={screen} count={count} select={go}/> }
  {staff&&logged&&staffTab==='create'&&canCreate&&<QuickProduct ru={ru} category={newCategory} categoryControl={<label>{t('Toifa','Категория')}<CategorySelect ru={ru} label={t('Toifa','Категория')} value={newCategory} onChange={NC}/></label>}/>}
  {staff&&logged&&staffTab==='manage'&&canManage&&<section className="staff-management"><h2>{t('Do‘kon boshqaruvi','Управление магазином')}</h2>
  {['owner','catalog'].includes(logged)&&<><ManageCatalog ru={ru}/><CatalogImport ru={ru}/></>}
- {logged==='owner'&&<><Employees run={run}/><StaffLink ru={ru} owner/><DeliveryBusiness ru={ru}/></>}</section>}
+ {logged==='owner'&&<><CatalogOffersEditor ru={ru}/><Employees run={run}/><StaffLink ru={ru} owner/><DeliveryBusiness ru={ru}/></>}</section>}
  {staff&&['owner','cashier'].includes(logged)&&((staffTab==='orders'&&logged==='owner')||(staffTab==='manage'&&logged==='cashier'))&&<details className="staff-catalog" open={logged==='cashier'||queue.length>0}><summary>{t('CLICK cheklari','Чеки CLICK')} ({queue.length})</summary><ReviewQueue rows={queue} run={run} refresh={history}/></details>}
- {!staff&&screen==='shop'&&<div className="mf-view"><ShopHero ru={ru}/>
+ {!staff&&screen==='shop'&&<div className="mf-view"><StoreHome lang={locale} onSelect={(value:string)=>{Y('');find(value);window.setTimeout(()=>document.getElementById('mf-catalog-head')?.scrollIntoView({block:'start'}),0)}}/>
   <section className="mf-catalog-head" id="mf-catalog-head" aria-labelledby="mf-catalog-title">
-   <div className="mf-section-title"><h2 id="mf-catalog-title">{t('Katalog','Каталог')}</h2><span>{t('Mahsulotlar','Товары')}</span></div>
-   <div className="mf-search"><ShopIcon name="search"/><input type="search" autoComplete="off" aria-label={t('Qidirish','Поиск')} placeholder={t('Mahsulot qidirish...','Найти товар...')} value={q} onChange={e=>find(e.target.value)}/>
-    {q&&<button type="button" aria-label={t('Qidiruvni tozalash','Очистить поиск')} onClick={()=>find('')}><ShopIcon name="close"/></button>}
+   <div className="mf-section-title"><h2 id="mf-catalog-title">{t('Katalog','Каталог','Catalog')}</h2><span>{t('Mahsulotlar','Товары','Products')}</span></div>
+   <div className="mf-search"><ShopIcon name="search"/><input type="search" autoComplete="off" aria-label={t('Qidirish','Поиск','Search')} placeholder={t('Mahsulot qidirish...','Найти товар...','Search products...')} value={q} onChange={e=>find(e.target.value)}/>
+    {q&&<button type="button" aria-label={t('Qidiruvni tozalash','Очистить поиск','Clear search')} onClick={()=>find('')}><ShopIcon name="close"/></button>}
    </div>
-   <div className="catalog-categories mf-categories" aria-label={t('Mahsulot toifalari','Категории товаров')}><button type="button" aria-pressed={!category} onClick={()=>filter('')}>{t('Barchasi','Все')}</button>{categories.map(([key,uz,rus])=><button type="button" key={key} aria-pressed={category===key} onClick={()=>filter(key)}>{ru?rus:uz}</button>)}</div>
+   <div className="catalog-categories mf-categories" aria-label={t('Mahsulot toifalari','Категории товаров','Product categories')}><button type="button" aria-pressed={!category} onClick={()=>filter('')}>{t('Barchasi','Все','All')}</button>{shopCategories.map(([key,uz,rus,en])=><button type="button" key={key} aria-pressed={category===key} onClick={()=>filter(key)}>{t(uz,rus,en)}</button>)}</div>
   </section>
-  {catalogLoading?<ShopSkeleton label={t('Mahsulotlar yuklanmoqda','Загрузка товаров')}/>:catalogError?<ShopEmpty icon="search" title={t('Katalog yuklanmadi','Не удалось загрузить каталог')} description={t('Internet aloqasini tekshirib, qayta urining.','Проверьте интернет и попробуйте снова.')} action={t('Qayta urinish','Повторить')} onAction={refreshCatalog}/>:<>
-  <div className="grid catalog-grid mf-catalog-grid">{products.map(p=>p.variants?.length?<VariantChooser key={p.id} product={p} ru={ru} money={money} photoUrl={photoUrl} placeholder={<CatalogArt category={p.category||'other'} sku={p.sku||''}/>}
-  controls={v=>qty({id:v.id,name_uz:p.name_uz+' · '+v.label,name_ru:(p.name_ru||p.name_uz)+' · '+v.label,price:v.price,available:v.available,has_photo:v.has_photo,photo_id:v.photo_id,category:p.category})}/>:<article key={p.id} className={p.sample?'mf-sample':undefined}><div className="mf-product-media">{p.has_photo?<img className="catalog-photo" src={photoUrl(p.photo_id||p.id)} loading="lazy" decoding="async" alt={ru?p.name_ru||p.name_uz:p.name_uz}/>:<CatalogArt category={p.category||'other'} sku={p.sku||''}/>}</div><small>{p.sample?t('Namuna · taxminiy narx','Образец · примерная цена'):p.available?t('Buyurtma asosida','Под заказ'):t('Vaqtincha yopiq','Временно недоступен')}</small><h2>{ru?p.name_ru||p.name_uz:p.name_uz}</h2><strong>{money(p.price)}</strong>{qty(p)}</article>)}</div>
-  {!products.length&&<ShopEmpty icon="search" title={t('Mahsulot topilmadi','Товары не найдены')} description={t('Boshqa nom yoki toifani sinab ko‘ring.','Попробуйте другое название или категорию.')} action={q||category?t('Filtrlarni tozalash','Сбросить фильтры'):undefined} onAction={()=>{Y('');find('')}}/>}
-  {(offset>0||products.length===24)&&<div className="mf-pagination" aria-label={t('Katalog sahifalari','Страницы каталога')}>
-   <button type="button" disabled={offset===0} onClick={()=>page(offset-24)}><ShopIcon name="back"/>{t('Oldingi','Назад')}</button>
+  {catalogLoading?<ShopSkeleton label={t('Mahsulotlar yuklanmoqda','Загрузка товаров','Loading products')}/>:catalogError?<ShopEmpty icon="search" title={t('Katalog yuklanmadi','Не удалось загрузить каталог','Could not load the catalog')} description={t('Internet aloqasini tekshirib, qayta urining.','Проверьте интернет и попробуйте снова.','Check your internet connection and try again.')} action={t('Qayta urinish','Повторить','Try again')} onAction={refreshCatalog}/>:<>
+  <div className="grid catalog-grid mf-catalog-grid">{products.map(p=>p.variants?.length?<VariantChooser key={p.id} product={p} ru={ru} locale={locale} money={money} photoUrl={photoUrl} placeholder={<CatalogArt category={p.category||'other'} sku={p.sku||''}/>}
+  controls={v=>qty({id:v.id,name_uz:p.name_uz+' · '+v.label,name_ru:(p.name_ru||p.name_uz)+' · '+v.label,price:v.price,available:v.available,has_photo:v.has_photo,photo_id:v.photo_id,category:p.category})}/>:<article key={p.id} className={p.sample?'mf-sample':undefined}><div className="mf-product-media">{p.has_photo?<img className="catalog-photo" src={photoUrl(p.photo_id||p.id)} loading="lazy" decoding="async" alt={ru?p.name_ru||p.name_uz:p.name_uz}/>:<CatalogArt category={p.category||'other'} sku={p.sku||''}/>}</div><small>{p.sample?t('Namuna · taxminiy narx','Образец · примерная цена','Sample · estimated price'):p.available?t('Buyurtma asosida','Под заказ','Available to order'):t('Vaqtincha yopiq','Временно недоступен','Temporarily unavailable')}</small><h2>{ru?p.name_ru||p.name_uz:p.name_uz}</h2><strong>{money(p.price)}</strong>{qty(p)}</article>)}</div>
+  {!products.length&&<ShopEmpty icon="search" title={t('Mahsulot topilmadi','Товары не найдены','No products found')} description={t('Boshqa nom yoki toifani sinab ko‘ring.','Попробуйте другое название или категорию.','Try another name or category.')} action={q||category?t('Filtrlarni tozalash','Сбросить фильтры','Clear filters'):undefined} onAction={()=>{Y('');find('')}}/>}
+  {(offset>0||products.length===24)&&<div className="mf-pagination" aria-label={t('Katalog sahifalari','Страницы каталога','Catalog pages')}>
+   <button type="button" disabled={offset===0} onClick={()=>page(offset-24)}><ShopIcon name="back"/>{t('Oldingi','Назад','Previous')}</button>
    <span>{offset/24+1}</span>
-   <button type="button" disabled={products.length!==24} onClick={()=>page(offset+24)}>{t('Keyingi','Далее')}<ShopIcon name="next"/></button>
+   <button type="button" disabled={products.length!==24} onClick={()=>page(offset+24)}>{t('Keyingi','Далее','Next')}<ShopIcon name="next"/></button>
   </div>}</>}
  </div>}
- {!staff&&screen==='cart'&&<div className="mf-view mf-cart"><div className="mf-screen-title"><p className="mf-eyebrow">MAXFUN / {t('XARID','ПОКУПКИ')}</p><h1>{t('Savat','Корзина')}</h1></div>
+ {!staff&&screen==='profile'&&<CustomerProfile locale={locale} theme={theme} onLocale={chooseLocale} onTheme={chooseTheme} phone={verifiedPhone} connected={identity.connected||linked} displayName={identity.display_name}/>}
+ {!staff&&screen==='cart'&&<div className="mf-view mf-cart"><div className="mf-screen-title"><p className="mf-eyebrow">MAXFUN / {t('XARID','ПОКУПКИ','SHOPPING')}</p><h1>{t('Savat','Корзина','Cart')}</h1></div>
  {entries.length>0&&<div className="mf-cart-items">{entries.map(({p,n})=><article key={p.id} className="mf-cart-line"><div className="mf-cart-photo">{p.has_photo?<img className="catalog-photo" src={photoUrl(p.photo_id||p.id)} loading="lazy" decoding="async" alt=""/>:<CatalogArt category={p.category||'other'} sku={p.sku||''}/>}</div><div className="mf-cart-detail"><h2>{ru?p.name_ru||p.name_uz:p.name_uz}</h2><strong>{money(p.price*n)}</strong></div>{qty(p)}</article>)}
- <p className="mf-cart-subtotal"><span>{t('Mahsulotlar summasi','Стоимость товаров')}</span><strong>{money(subtotal)}</strong></p></div>}
- {entries.length>0&&<p className="checkout-note">{t('Do‘kon mahsulotlarni tekshiradi. Boshqa mahsulot faqat siz rozi bo‘lsangiz qo‘shiladi.','Магазин проверит товары. Замена только с вашего согласия.')}</p>}{!entries.length?<ShopEmpty icon="cart" title={t('Savat bo‘sh','Корзина пуста')} description={t('Katalogdan mahsulotlarni tanlang.','Выберите товары в каталоге.')} action={t('Katalogni ochish','Открыть каталог')} onAction={()=>go('shop')}/>:<form className="mf-checkout" onSubmit={e=>{
+ <p className="mf-cart-subtotal"><span>{t('Mahsulotlar summasi','Стоимость товаров','Items subtotal')}</span><strong>{money(subtotal)}</strong></p></div>}
+ {entries.length>0&&<p className="checkout-note">{t('Do‘kon mahsulotlarni tekshiradi. Boshqa mahsulot faqat siz rozi bo‘lsangiz qo‘shiladi.','Магазин проверит товары. Замена только с вашего согласия.','The store checks availability. Replacements require your approval.')}</p>}{!entries.length?<ShopEmpty icon="cart" title={t('Savat bo‘sh','Корзина пуста','Your cart is empty')} description={t('Katalogdan mahsulotlarni tanlang.','Выберите товары в каталоге.','Choose products from the catalog.')} action={t('Katalogni ochish','Открыть каталог','Open catalog')} onAction={()=>go('shop')}/>:<form className="mf-checkout" onSubmit={e=>{
   e.preventDefault();
   if(checkoutLock.current)return;
   checkoutLock.current=true;CP(true);CHE('');
   void (async()=>{
    try{
     if(!review){R(await api('checkout/quote',{items,shipping}));return}
-    const payload={items,total:review.total,name,phone,payment_method:shipping.mode==='delivery'?'cash':method,shipping};
+    const payload={items,total:review.total,name,phone,payment_method:method,shipping};
     const serialized=JSON.stringify(payload);
     const last=storedObject('checkoutKey');const id=last?.payload===serialized?last.key:crypto.randomUUID();
     localStorage.checkoutKey=JSON.stringify({key:id,payload:serialized});
@@ -201,18 +225,19 @@ function App(){
     CHE(code);
    }finally{checkoutLock.current=false;CP(false)}
   })();
- }}><h2>{t('Buyurtmani rasmiylashtirish','Оформление заказа')}</h2><fieldset className="mf-checkout-fields" disabled={checkoutPending}><label>{t('Ism','Имя')}<input autoComplete="name" required maxLength={100} value={name} onChange={e=>{N(e.target.value);R(null);CHE('')}}/></label><label>{t('Telefon','Телефон')}<input type="tel" autoComplete="tel" required pattern="[+]998[0-9]{9}" placeholder="+998" value={phone} onChange={e=>{F(e.target.value);R(null);CHE('')}}/></label>
- <DeliveryFields ru={ru} value={shipping} options={deliveryOptions} onChange={updateShipping}/>{clickEnabled&&shipping.mode==='pickup'&&<label>{t('To‘lov usuli','Способ оплаты')}<select value={method} onChange={e=>{M(e.target.value);R(null);CHE('')}}><option value="cash">{t('Naqd','Наличные')}</option><option value="click">CLICK</option></select></label>}</fieldset>{review&&<section className="mf-review" aria-live="polite"><h2>{shipping.mode==='delivery'?t('Yetkazib berish · Naqd','Доставка · Наличные'):method==='click'?'CLICK':t('Olib ketish · Naqd','Самовывоз · Наличные')}</h2>{review.lines.map(i=><p key={i.id}>{i.name} × {i.quantity} · {money(i.price*i.quantity)}</p>)}{review.delivery_fee!==undefined&&<p>{t('Yetkazish haqi','Стоимость доставки')}: {money(review.delivery_fee)}</p>}<strong>{t('Jami','Итого')} {money(review.total)}</strong></section>}{checkoutError&&<p className="mf-checkout-error" role="alert">{({
-  product_unavailable:t('Savatdagi mahsulotlardan biri hozir sotuvda yo‘q. Savatni yangilang.','Одного из товаров уже нет в продаже. Обновите корзину.'),
-  price_changed:t('Narx o‘zgardi. Buyurtmani qayta tekshiring.','Цена изменилась. Проверьте заказ ещё раз.'),
-  delivery_unavailable:t('Yetkazib berish vaqtincha ishlamayapti. Do‘kondan olib ketishni tanlang.','Доставка временно недоступна. Выберите самовывоз.'),
-  click_total_limit:t('CLICK uchun summa katta. Naqd to‘lovni tanlang yoki buyurtmani bo‘ling.','Превышен лимит CLICK. Выберите наличные или разделите заказ.'),
-  click_unavailable:t('CLICK hozir ishlamayapti. Naqd to‘lovni tanlang.','CLICK временно недоступен. Выберите наличные.'),
-  network:t('Internet aloqasini tekshiring va qayta urining.','Проверьте подключение к интернету и повторите попытку.'),
-  offline:t('Internet aloqasi yo‘q. Ulangandan keyin qayta urining.','Нет подключения к интернету. Подключитесь и повторите попытку.'),
- } as Record<string,string>)[checkoutError]||t('Buyurtma bajarilmadi. Ma’lumotlarni tekshirib qayta urining.','Не удалось оформить заказ. Проверьте данные и попробуйте снова.')}</p>}<button type="submit" className="mf-checkout-primary" disabled={checkoutPending} aria-busy={checkoutPending}>{review?t('Buyurtmani tasdiqlash','Подтвердить заказ'):t('Tekshirish','Проверить')}</button></form>}</div>}
- {(staff&&canWork&&staffTab==='orders'||!staff&&screen==='history')&&<section className={staff?'staff-orders':'mf-view mf-history'}><div className={staff?'staff-section-heading':'mf-screen-title'}><h2>{t('Buyurtmalar','Заказы')}</h2>{staff&&<button className="staff-secondary" onClick={()=>void run(history)}>{t('Yangilash','Обновить')}</button>}</div>
+ }}><h2>{t('Buyurtmani rasmiylashtirish','Оформление заказа','Checkout')}</h2><fieldset className="mf-checkout-fields" disabled={checkoutPending}><label>{t('Ism','Имя','Name')}<input autoComplete="name" required maxLength={100} value={name} onChange={e=>{N(e.target.value);R(null);CHE('')}}/></label><label>{t('Telefon','Телефон','Phone')}<input type="tel" autoComplete="tel" required pattern="[+]998[0-9]{9}" placeholder="+998" value={phone} onChange={e=>{F(e.target.value);R(null);CHE('')}}/></label>
+ <DeliveryFields ru={ru} locale={locale} value={shipping} options={deliveryOptions} onChange={updateShipping}/>{clickEnabled&&<label>{t('To‘lov usuli','Способ оплаты','Payment method')}<select value={method} onChange={e=>{M(e.target.value);R(null);CHE('')}}><option value="cash">{t('Naqd','Наличные','Cash')}</option><option value="click">{t('CLICK orqali o‘tkazma','Перевод через CLICK','Manual transfer via CLICK')}</option></select></label>}</fieldset>{review&&<section className="mf-review" aria-live="polite"><h2>{(shipping.mode==='delivery'?t('Taxi orqali','Доставка на такси','Taxi delivery'):t('Olib ketish','Самовывоз','Pickup'))+' · '+(method==='click'?'CLICK':t('Naqd','Наличные','Cash'))}</h2>{review.lines.map(i=><p key={i.id}>{i.name} × {i.quantity} · {money(i.price*i.quantity)}</p>)}{review.customer_pays_taxi&&<p>{t('Taxi haqini haydovchiga alohida to‘laysiz. Jami summa faqat mahsulotlar uchun.','Такси оплачивается водителю отдельно. Итого только за товары.','Pay the taxi driver separately. The total is for goods only.')}</p>}{review.delivery_fee!==undefined&&!review.customer_pays_taxi&&<p>{t('Yetkazish haqi','Стоимость доставки','Delivery fee')}: {money(review.delivery_fee)}</p>}<strong>{t('Jami','Итого','Total')} {money(review.total)}</strong></section>}{checkoutError&&<p className="mf-checkout-error" role="alert">{({
+  product_unavailable:t('Savatdagi mahsulotlardan biri hozir sotuvda yo‘q. Savatni yangilang.','Одного из товаров уже нет в продаже. Обновите корзину.','An item in your cart is unavailable. Update your cart.'),
+  price_changed:t('Narx o‘zgardi. Buyurtmani qayta tekshiring.','Цена изменилась. Проверьте заказ ещё раз.','The price changed. Review your order again.'),
+  delivery_unavailable:t('Yetkazib berish vaqtincha ishlamayapti. Do‘kondan olib ketishni tanlang.','Доставка временно недоступна. Выберите самовывоз.','Delivery is temporarily unavailable. Choose pickup.'),
+  click_login_required:t('CLICK uchun Telegram orqali kiring.','Для CLICK войдите через Telegram.','Sign in with Telegram to use CLICK.'),
+  click_total_limit:t('CLICK uchun summa katta. Naqd to‘lovni tanlang yoki buyurtmani bo‘ling.','Превышен лимит CLICK. Выберите наличные или разделите заказ.','The order exceeds the CLICK limit. Choose cash or split the order.'),
+  click_unavailable:t('CLICK hozir ishlamayapti. Naqd to‘lovni tanlang.','CLICK временно недоступен. Выберите наличные.','CLICK is unavailable. Choose cash.'),
+  network:t('Internet aloqasini tekshiring va qayta urining.','Проверьте подключение к интернету и повторите попытку.','Check your internet connection and try again.'),
+  offline:t('Internet aloqasi yo‘q. Ulangandan keyin qayta urining.','Нет подключения к интернету. Подключитесь и повторите попытку.','You’re offline. Reconnect and try again.'),
+ } as Record<string,string>)[checkoutError]||t('Buyurtma bajarilmadi. Ma’lumotlarni tekshirib qayta urining.','Не удалось оформить заказ. Проверьте данные и попробуйте снова.','Could not place the order. Check your details and try again.')}</p>}<button type="submit" className="mf-checkout-primary" disabled={checkoutPending} aria-busy={checkoutPending}>{review?t('Buyurtmani tasdiqlash','Подтвердить заказ','Confirm order'):t('Tekshirish','Проверить','Review order')}</button></form>}</div>}
+ {(staff&&canWork&&staffTab==='orders'||!staff&&screen==='history')&&<section className={staff?'staff-orders':'mf-view mf-history'}><div className={staff?'staff-section-heading':'mf-screen-title'}><h2>{staff?t('Buyurtmalar','Заказы','Orders'):t('Buyurtmalarim','Мои заказы','My orders')}</h2>{staff&&<button className="staff-secondary" onClick={()=>void run(history)}>{t('Yangilash','Обновить')}</button>}</div>
  {staff&&<div className="staff-filters" aria-label={t('Buyurtma filtri','Фильтр заказов')}><button aria-pressed={orderFilter==='active'} onClick={()=>OF('active')}>{t('Jarayonda','В работе')} · {activeOrders.length}</button><button aria-pressed={orderFilter==='all'} onClick={()=>OF('all')}>{t('Oxirgi buyurtmalar','Последние заказы')}</button></div>}
- {!visibleOrders.length&&(staff?<p>{t('Hozircha buyurtma yo‘q','Заказов пока нет')}</p>:busy?<ShopSkeleton label={t('Buyurtmalar yuklanmoqda','Загрузка заказов')}/>:<ShopEmpty icon="history" title={t('Hozircha buyurtma yo‘q','Заказов пока нет')} description={t('Buyurtma holati shu yerda ko‘rinadi.','Здесь будет статус ваших заказов.')}/>)}{visibleOrders.map(o=><article className={staff?'staff-order':'mf-order'} key={o.id}><small>#{o.id.slice(0,8)}</small><h2>{labels[o.status]}</h2>{!staff&&o.status==='new'&&<p>{t('Do‘kon buyurtmani tekshiryapti.','Магазин проверяет заказ.')}</p>}{staff&&<><p>{o.name} · {o.phone}</p>{o.claimed_name&&<p>{t('Tayyorlovchi','Исполнитель')}: {o.claimed_name}</p>}{o.items?.map(i=><p key={i.name}>{i.name} × {i.quantity}</p>)}</>}<strong>{money(o.total)}</strong><>{o.delivery&&<DeliveryOrderCard ru={ru} staff={staff} delivery={o.delivery} orderId={o.id} ready={o.status==='ready'} refresh={history}/>}{!staff&&o.delivery&&['picked_up','onroad'].includes(o.delivery.status)&&<DeliveryLive ru={ru} orderId={o.id}/>}</><OrderPayment order={o} staff={staff} run={run} refresh={history}/><Substitution ru={ru} staff={staff} id={o.id} items={o.items} proposal={o.proposal} run={run} refresh={history} canPropose={o.status==='new'&&o.payment_method==='cash'}/>{staff&&(!o.payment_status||o.payment_status==='verified')&&['new','accepted','ready'].includes(o.status)&&<div className="staff-order-actions">{[({new:'accepted',accepted:'ready',ready:'collected'} as Record<string,string>)[o.status],...(o.payment_status?[]:['cancelled'])].filter(s=>!(o.delivery&&s==='collected')&&!(o.delivery&&s==='cancelled'&&!['requested','offered'].includes(o.delivery.status))).map(s=><button type="button" className={s==='cancelled'?'staff-order-secondary':'staff-order-primary'} disabled={busy||updatingOrder===o.id||(s!=='cancelled'&&o.proposal?.status==='pending')} aria-busy={updatingOrder===o.id} key={s} onClick={()=>{if(s==='cancelled'&&!confirm(t('Bu buyurtma bekor qilinsinmi?','Отменить этот заказ?')))return;void changeStaffOrder(o.id,s)}}>{labels[s]}</button>)}</div>}</article>)}</section>}</main>
+ {!visibleOrders.length&&(staff?<p>{t('Hozircha buyurtma yo‘q','Заказов пока нет','No orders yet')}</p>:busy?<ShopSkeleton label={t('Buyurtmalar yuklanmoqda','Загрузка заказов','Loading orders')}/>:<ShopEmpty icon="history" title={t('Hozircha buyurtma yo‘q','Заказов пока нет','No orders yet')} description={t('Buyurtma holati shu yerda ko‘rinadi.','Здесь будет статус ваших заказов.','Your order status will appear here.')}/>)}{visibleOrders.map(o=><article className={staff?'staff-order':'mf-order'} key={o.id}><small>#{o.id.slice(0,8)}</small><h2>{labels[o.status]}</h2>{!staff&&o.status==='new'&&<p>{t('Do‘kon buyurtmani tekshiryapti.','Магазин проверяет заказ.','The store is reviewing your order.')}</p>}{staff&&<><p>{o.name} · {o.phone}</p>{o.claimed_name&&<p>{t('Tayyorlovchi','Исполнитель')}: {o.claimed_name}</p>}{o.items?.map(i=><p key={i.name}>{i.name} × {i.quantity}</p>)}</>}<strong>{money(o.total)}</strong><>{o.delivery&&<DeliveryOrderCard ru={ru} locale={locale} staff={staff} delivery={o.delivery} orderId={o.id} ready={o.status==='ready'} refresh={history}/>}{!staff&&o.delivery&&['picked_up','onroad'].includes(o.delivery.status)&&<DeliveryLive ru={ru} orderId={o.id}/>}</><OrderPayment order={o} staff={staff} run={run} refresh={history}/><Substitution ru={ru} staff={staff} id={o.id} items={o.items} proposal={o.proposal} run={run} refresh={history} canPropose={o.status==='new'&&o.payment_method==='cash'}/>{staff&&(!o.payment_status||o.payment_status==='verified')&&['new','accepted','ready'].includes(o.status)&&<div className="staff-order-actions">{[({new:'accepted',accepted:'ready',ready:'collected'} as Record<string,string>)[o.status],...(o.payment_status?[]:['cancelled'])].filter(s=>!(o.delivery&&s==='collected')&&!(o.delivery&&s==='cancelled'&&!['requested','offered'].includes(o.delivery.status))).map(s=><button type="button" className={s==='cancelled'?'staff-order-secondary':'staff-order-primary'} disabled={busy||updatingOrder===o.id||(s!=='cancelled'&&o.proposal?.status==='pending')} aria-busy={updatingOrder===o.id} key={s} onClick={()=>{if(s==='cancelled'&&!confirm(t('Bu buyurtma bekor qilinsinmi?','Отменить этот заказ?')))return;void changeStaffOrder(o.id,s)}}>{labels[s]}</button>)}</div>}</article>)}</section>}</main>
 }
 createRoot(document.getElementById('root')!).render(<App/>);

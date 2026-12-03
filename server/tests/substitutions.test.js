@@ -18,6 +18,7 @@ test('cash order substitution preserves quantities and requires the customer’s
  await db.exec('ALTER TABLE products ADD COLUMN available boolean NOT NULL DEFAULT true; ALTER TABLE orders ADD COLUMN inventory_reserved boolean NOT NULL DEFAULT true; ALTER TABLE orders ADD COLUMN delivery_fee integer NOT NULL DEFAULT 0');
  await db.exec(await readFile(new URL('../../database/migrations/009_substitutions.sql',import.meta.url),'utf8'));
  await db.exec(await readFile(new URL('../../database/migrations/015_catalog_archive.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL("../../database/migrations/023_catalog_offers.sql",import.meta.url),"utf8"));
  await db.exec(`INSERT INTO telegram_customers VALUES(123,now()),(456,now());
  INSERT INTO sessions(digest,staff,expires,telegram_id) VALUES
  ('owner-order',false,now()+interval '1 day',123),

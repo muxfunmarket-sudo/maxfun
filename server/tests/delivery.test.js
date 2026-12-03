@@ -10,7 +10,7 @@ import {cancelDelivery,deliveryQuote,driverAccept,driverAdvance,driverFeed,drive
 test('delivery protects address, assigns one approved taxi and records completion once',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','026_customer_paid_taxi.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  await db.exec(`INSERT INTO telegram_customers(id,phone) VALUES (100,'+998000000001'),(101,'+998000000002'),(102,NULL);
@@ -28,12 +28,12 @@ test('delivery protects address, assigns one approved taxi and records completio
  const shipping=shippingSchema.parse({mode:'delivery',address:'Synthetic test address',lat:40,lng:71});
  assert.equal(shippingSchema.safeParse({mode:'delivery',lat:40}).success,false);
  assert.equal(shippingSchema.safeParse({mode:'delivery',address:' '}).success,false);
- assert.deepEqual(await (await req('/delivery/options')).json(),{enabled:false,fee:0});
+ assert.deepEqual(await (await req('/delivery/options')).json(),{enabled:false,fee:0,customer_pays_taxi:true});
  await assert.rejects(deliveryQuote(db,shipping),{code:'delivery_unavailable'});
  const config={enabled:true,store_lat:41,store_lng:70,store_address:'Synthetic store',fee:5000};
  assert.equal((await req('/staff/delivery/settings',config,'operator')).status,403);
  assert.equal((await req('/staff/delivery/settings',config)).status,200);
- assert.deepEqual(await (await req('/delivery/options')).json(),{enabled:true,fee:5000});
+ assert.deepEqual(await (await req('/delivery/options')).json(),{enabled:true,fee:0,customer_pays_taxi:true});
  assert.equal(await deliveryQuote(db,{mode:'pickup'}),null);
  const quote=await deliveryQuote(db,shipping);
  async function order(status='ready',method='cash'){
@@ -55,9 +55,12 @@ test('delivery protects address, assigns one approved taxi and records completio
   assert.equal((await req(`/staff/delivery/drivers/${driver}`,{approved:true})).status,200);
  }
  assert.equal((await req(offer(await order('accepted')),{})).status,409);
- assert.equal((await req(offer(await order('ready','click')),{})).status,409);
+ const click=await order('ready','click');
+ assert.equal((await req(offer(click),{})).status,409);
+ await db.query("INSERT INTO payments(order_id,status,amount) VALUES ($1,'review',15000)",[click]);
+ assert.equal((await req(offer(click),{})).status,409);
  assert.equal((await req(offer(id),{},'customer')).status,403);
- const offered={order_id:id,status:'offered',fee:5000};
+ const offered={order_id:id,status:'offered',fee:0,customer_pays_taxi:true};
  assert.deepEqual(await (await req(offer(id),{},'operator')).json(),{...offered,notified:true});
  assert.deepEqual(await (await req(offer(id),{})).json(),{...offered,notified:false});
  assert.deepEqual(notifications,[[id,['100','101'],offered]]);
@@ -66,6 +69,7 @@ test('delivery protects address, assigns one approved taxi and records completio
  const attempts=await Promise.allSettled([driverAccept(db,100,id),driverAccept(db,101,id)]);
  assert.equal(attempts.filter(v=>v.status==='fulfilled').length,1);
  const winner=attempts[0].status==='fulfilled'?100:101,loser=winner===100?101:100;
+ assert.equal((await driverFeed(db,winner)).assigned[0].collect_amount,15000);
  assert.equal((await driverFeed(db,winner)).assigned[0].phone,'+998000000003');
  assert.equal((await driverFeed(db,winner)).assigned[0].store_address,'Synthetic store');
  assert.deepEqual((await driverFeed(db,loser)).assigned,[]);
@@ -79,6 +83,15 @@ test('delivery protects address, assigns one approved taxi and records completio
  assert.equal((await db.query('SELECT status,delivery_fee FROM orders WHERE id=$1',[id])).rows[0].status,'collected');
  assert.equal((await db.query('SELECT status FROM order_events WHERE order_id=$1',[id])).rows.length,1);
  assert.deepEqual((await driverFeed(db,winner)).assigned,[]);
+ await db.query("UPDATE payments SET status='verified' WHERE order_id=$1",[click]);
+ assert.equal((await req(offer(click),{})).status,200);
+ const prepaid=await driverAccept(db,100,click);
+ assert.equal(prepaid.collect_amount,0);
+ assert.equal(prepaid.total,15000);
+ assert.equal(prepaid.payment_method,'click');
+ await driverAdvance(db,100,click,'pickup');
+ await driverAdvance(db,100,click,'onroad');
+ assert.equal((await driverAdvance(db,100,click,'delivered')).status,'delivered');
  const cancelled=await order();
  await req(offer(cancelled),{});
  await db.transaction(tx=>cancelDelivery(tx,cancelled));

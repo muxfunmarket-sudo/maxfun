@@ -6,13 +6,13 @@ import {configured,normalizeReceipt,saveReceipt,readReceipt} from './receipts.js
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const fail=(status,code)=>{throw Object.assign(Error(code),{status,code})};
 export const clickEnabled=()=>Boolean(configured&&process.env.CLICK_INSTRUCTIONS?.trim());
-const owner=(req,p)=>p.customer===req.actor||(req.session.telegram_id!=null&&String(req.session.telegram_id)===String(p.telegram_id));
+const owner=(req,p)=>!req.session.staff&&(p.customer===req.actor||(req.session.telegram_id!=null&&String(req.session.telegram_id)===String(p.telegram_id)));
 async function payment(tx,id){
  const result=await tx.query(`SELECT p.*,o.customer,o.status AS order_status,s.telegram_id FROM orders o JOIN payments p ON p.order_id=o.id JOIN sessions s ON s.digest=o.customer WHERE o.id=$1 FOR UPDATE OF o,p`,[id]);
  return result.rows[0];
 }
 export function mountPayments(api,db){
- api.get('/payment-options',(req,res)=>res.json({click:clickEnabled()}));
+ api.get('/payment-options',(req,res)=>res.json({click:clickEnabled()&&(process.env.CLICK_REQUIRE_TELEGRAM!=='1'||!!req.session?.telegram_id)}));
  api.get('/staff/payments',async(req,res)=>{
  permit(req,'payments');
  res.json((await db.query("SELECT p.order_id,p.amount,p.status FROM payments p JOIN orders o ON o.id=p.order_id WHERE p.status='review' AND o.status<>'cancelled' ORDER BY o.created LIMIT 100")).rows);
@@ -21,7 +21,7 @@ export function mountPayments(api,db){
  permit(req,'payments');const id=z.uuid().parse(req.params.id);
  const row=(await db.query('SELECT receipt_key FROM payments WHERE order_id=$1',[id])).rows[0];
  if(!row?.receipt_key)fail(404,'missing_receipt');
- const bytes=await readReceipt(row.receipt_key);if(!bytes)fail(503,'storage_unavailable');
+ const bytes=await readReceipt(row.receipt_key,db);if(!bytes)fail(503,'storage_unavailable');
  if(req.query.view==='inline')return res.json({image:Buffer.from(bytes).toString('base64')});
  res.set('Content-Type','image/jpeg').send(bytes);
  });
@@ -54,7 +54,7 @@ export function mountPayments(api,db){
  const digest=sha(bytes),object=randomUUID();
  const used=await tx.query('INSERT INTO private_receipts(id,order_id,digest) VALUES ($1,$2,$3) ON CONFLICT(digest) DO NOTHING RETURNING id',[object,id,digest]);
  if(!used.rows.length)fail(409,'receipt_used');
- await saveReceipt(object,bytes);
+ await saveReceipt(object,bytes,tx);
  await tx.query('UPDATE payments SET receipt_key=$2,receipt_digest=$3,rejection=NULL WHERE order_id=$1',[id,object,digest]);
  status='review';
  }else{

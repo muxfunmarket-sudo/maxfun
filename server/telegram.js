@@ -1,3 +1,6 @@
+import {mountTelegramMarketing} from './telegram-marketing.js';
+import {listPublicOffers} from './catalog-offers.js';
+import {saveTelegramCustomer} from './telegram-profile.js';
 import {startStaffAlertWorker} from './staff-alert-outbox.js';
 import {mountTelegramShop} from './telegram-shop.js';
 import {mountTelegramStaff} from './staff-dispatch.js';
@@ -10,7 +13,7 @@ import {Telegraf} from 'telegraf';
 import {approveAndroidLink,bindAndroidLink,ownPhone} from './android-link.js';
 import {mountTelegramDelivery} from './telegram-delivery.js';
 const digest=value=>createHash('sha256').update(value).digest();
-export function verifyInitData(raw,token,now=Math.floor(Date.now()/1000)){
+export function verifyInitDataUser(raw,token,now=Math.floor(Date.now()/1000)){
  if(typeof raw!=='string'||raw.length>10000||!token)return null;
  const params=new URLSearchParams(raw);
  if(new Set(params.keys()).size!==[...params].length)return null;
@@ -23,14 +26,18 @@ export function verifyInitData(raw,token,now=Math.floor(Date.now()/1000)){
  if(!timingSafeEqual(expected,Buffer.from(hash,'hex')))return null;
  const timestamp=Number(params.get('auth_date'));
  if(!Number.isInteger(timestamp)||timestamp>now+30||timestamp<now-300)return null;
- try{const {id}=JSON.parse(params.get('user'));return Number.isSafeInteger(id)&&id>0?String(id):null}catch{return null}
+ try{const user=JSON.parse(params.get('user'));return Number.isSafeInteger(user?.id)&&user.id>0?user:null}catch{return null}
+}
+export function verifyInitData(raw,token,now){
+ const user=verifyInitDataUser(raw,token,now);
+ return user?String(user.id):null;
 }
 export function mountTelegram(api,db,session){
  api.post('/auth/telegram',async(req,res)=>{
- const id=verifyInitData(req.body.initData,process.env.BOT_TOKEN);
- if(!id)return res.status(401).json({error:'telegram_auth_failed'});
- await db.query('INSERT INTO telegram_customers(id) VALUES ($1) ON CONFLICT DO NOTHING',[id]);
- await session(res,false,id);res.json({ok:true});
+ const user=verifyInitDataUser(req.body.initData,process.env.BOT_TOKEN);
+ if(!user)return res.status(401).json({error:'telegram_auth_failed'});
+ await saveTelegramCustomer(db,user);
+ await session(res,false,String(user.id));res.json({ok:true});
  });
  const token=process.env.BOT_TOKEN,secret=process.env.TELEGRAM_WEBHOOK_SECRET,url=process.env.PUBLIC_BASE_URL;
  const apkUrl=/^https:\/\/github\.com\/muxfunmarket-sudo\/maxfun\/releases\/download\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.apk$/.test(process.env.MAXFUN_APK_URL||'')?process.env.MAXFUN_APK_URL:null;
@@ -41,6 +48,7 @@ export function mountTelegram(api,db,session){
  });
  if(!token||!secret||!url?.startsWith('https://'))return {};
  const bot=new Telegraf(token);
+ const marketing=mountTelegramMarketing(bot,db,{loadOffers:listPublicOffers,publicOrigin:url,enabled:process.env.TELEGRAM_MARKETING_ENABLED==='1'});
  const delivery=mountTelegramDelivery(bot,db);
  const staff=mountTelegramStaff(bot,db);
  let alertWorker;
@@ -58,6 +66,7 @@ export function mountTelegram(api,db,session){
   buttons.push([{text:choose(ctx,'Telefon raqamni tasdiqlash','Подтвердить номер телефона'),callback_data:'verify-phone'}]);
   buttons.push([{text:choose(ctx,'Bot ichida buyurtma','Заказать в боте'),callback_data:'shop:menu'}]);
   buttons.push([{text:choose(ctx,'Haydovchilar','Водителям'),callback_data:'taxi:menu'}]);
+  buttons.push([marketing.settingsButton(ctx)]);
   buttons.push(...await staff.welcomeButtons(ctx));
   return ctx.reply(choose(ctx,'MAXFUN · 24/7. Android ilovasiga kirish uchun uni ochib Telegram orqali ulaning.','MAXFUN · 24/7. Для входа откройте Android-приложение и подключитесь через Telegram.'),{reply_markup:{inline_keyboard:buttons}});
  };
@@ -72,7 +81,7 @@ export function mountTelegram(api,db,session){
  bot.start(async ctx=>{
   if(!isPrivate(ctx))return;
   const tg=String(ctx.from.id);
-  await db.query('INSERT INTO telegram_customers(id) VALUES ($1) ON CONFLICT DO NOTHING',[tg]);
+  await saveTelegramCustomer(db,ctx.from);
   if(await staff.handleStaffStart(ctx))return;
   if(/^taxi_[A-Za-z0-9_-]{32}$/.test(ctx.startPayload||'')){
    try{
@@ -103,6 +112,7 @@ export function mountTelegram(api,db,session){
   const phone=ownPhone(ctx.from.id,ctx.message.contact);
   if(!phone)return ctx.reply(choose(ctx,'Faqat tugma orqali o‘z raqamingizni yuboring.','Отправьте свой номер через кнопку.'));
   const tg=String(ctx.from.id);
+  await saveTelegramCustomer(db,ctx.from);
   await db.query('INSERT INTO telegram_customers(id,phone) VALUES ($1,$2) ON CONFLICT(id) DO UPDATE SET phone=EXCLUDED.phone',[tg,phone]);
   await ctx.reply(choose(ctx,'Telefon raqamingiz tasdiqlandi.','Номер телефона подтверждён.'),{reply_markup:{remove_keyboard:true}});
   const link=(await db.query('SELECT code,confirmation FROM android_links WHERE telegram_id=$1 AND NOT approved AND expires>now() ORDER BY expires DESC LIMIT 1',[tg])).rows[0];
@@ -111,6 +121,7 @@ export function mountTelegram(api,db,session){
  bot.action(/^link:([A-Za-z0-9_-]{32})$/,async ctx=>{
   if(!isPrivate(ctx))return;
   const ok=await approveAndroidLink(db,ctx.match[1],String(ctx.from.id));
+  if(ok)await saveTelegramCustomer(db,ctx.from);
   await ctx.answerCbQuery();
   return ctx.reply(ok?choose(ctx,'Ulandi. MAXFUN ilovasiga qayting.','Подключено. Вернитесь в приложение MAXFUN.'):
     choose(ctx,'Kod eskirgan yoki telefon tasdiqlanmagan.','Код истёк или номер не подтверждён.'));
@@ -146,6 +157,7 @@ export function mountTelegram(api,db,session){
  registeredBot=identity.username;
  alertWorker??=startStaffAlertWorker(db,staff.notifyNewOrder);
  alertWorker.wake();
+ marketing.start();
  console.log(JSON.stringify({event:'telegram_webhook_ready'}));
  }catch(e){
  const code=Number(e?.response?.error_code);
@@ -155,5 +167,5 @@ export function mountTelegram(api,db,session){
  };
  setImmediate(()=>void register());
  }
- return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,stopAlerts:()=>alertWorker?.stop()};
+ return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,stopAlerts:()=>{alertWorker?.stop();marketing.stop()}};
 }

@@ -15,22 +15,22 @@ const uuid=v=>z.uuid().parse(v);
 function fail(status,code){throw Object.assign(Error(code),{status,code})}
 function requireOwner(req){if(req.session?.role!=='owner')fail(403,'forbidden')}
 const settings=async db=>(await db.query('SELECT enabled,store_lat,store_lng,store_address,fee FROM delivery_settings WHERE singleton')).rows[0];
-const publicStatus=r=>({order_id:r.order_id,status:r.status,fee:r.fee});
+const publicStatus=r=>({order_id:r.order_id,status:r.status,fee:r.fee,...(r.customer_pays_taxi?{customer_pays_taxi:true}:{})});
 const staffStatus=r=>({...publicStatus(r),address:r.address,lat:r.lat,lng:r.lng,store_lat:r.store_lat,store_lng:r.store_lng,store_address:r.store_address,driver_id:r.driver_id==null?null:String(r.driver_id)});
-const driverStatus=r=>({...staffStatus(r),name:r.name,phone:r.phone,total:Number(r.total)});
+const driverStatus=r=>({...staffStatus(r),name:r.name,phone:r.phone,total:Number(r.total),collect_amount:r.payment_method==='click'?0:Number(r.total),payment_method:r.payment_method});
 const driverSummary=r=>r?{telegram_id:String(r.telegram_id),name:r.name,approved:r.approved}:null;
 
 export async function deliveryQuote(db,shipping){
  if(!shipping||shipping.mode==='pickup')return null;
  const {enabled,...settingsRow}=await settings(db);
  if(!enabled)fail(409,'delivery_unavailable');
- return settingsRow;
+ return {...settingsRow,fee:0,customer_pays_taxi:true};
 }
 export async function saveDelivery(tx,orderId,shipping,quote){
  if(!quote||shipping?.mode!=='delivery')return null;
- const row=(await tx.query(`INSERT INTO deliveries(order_id,address,lat,lng,fee,store_lat,store_lng,store_address)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING order_id,status,fee`,
- [orderId,shipping.address||null,shipping.lat??null,shipping.lng??null,quote.fee,quote.store_lat,quote.store_lng,quote.store_address])).rows[0];
+ const row=(await tx.query(`INSERT INTO deliveries(order_id,address,lat,lng,fee,store_lat,store_lng,store_address,customer_pays_taxi)
+ VALUES ($1,$2,$3,$4,0,$5,$6,$7,true) RETURNING order_id,status,fee,customer_pays_taxi`,
+ [orderId,shipping.address||null,shipping.lat??null,shipping.lng??null,quote.store_lat,quote.store_lng,quote.store_address])).rows[0];
  return publicStatus(row);
 }
 export async function getDeliveries(db,ids,{staff=false}={}){
@@ -60,10 +60,16 @@ export async function driverFeed(db,tg){
  return db.transaction(async tx=>{
   const driver=driverSummary((await tx.query('SELECT * FROM delivery_drivers WHERE telegram_id=$1 FOR UPDATE',[id])).rows[0]);
   if(!driver?.approved)return {driver,offers:[],assigned:[]};
-  const offers=(await tx.query(`SELECT d.order_id,d.status,d.fee FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.status='offered' AND o.status='ready' ORDER BY d.updated_at LIMIT 12`)).rows.map(publicStatus);
-  const assigned=(await tx.query(`SELECT d.*,o.name,o.phone,o.total FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.driver_id=$1 AND d.status IN ('assigned','picked_up','onroad') AND o.status='ready' ORDER BY d.updated_at LIMIT 12`,[id])).rows.map(driverStatus);
+  const offers=(await tx.query(`SELECT d.order_id,d.status,d.fee,d.customer_pays_taxi FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.status='offered' AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`)).rows.map(publicStatus);
+  const assigned=(await tx.query(`SELECT d.*,o.name,o.phone,o.total,o.payment_method FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.driver_id=$1 AND d.status IN ('assigned','picked_up','onroad') AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`,[id])).rows.map(driverStatus);
   return {driver,offers,assigned};
  });
+}
+// Historical deliveries stay cash-only. A new direct-taxi CLICK order must be verified.
+export const paidDeliverySql=(o,d)=>`(${o}.payment_method='cash' OR (${d}.customer_pays_taxi AND ${o}.payment_method='click' AND EXISTS(SELECT 1 FROM payments p WHERE p.order_id=${d}.order_id AND p.status='verified' AND p.amount=${o}.total)))`;
+export async function canDispatchDelivery(tx,o,d){
+ if(o.payment_method==='cash')return true;
+ return d.customer_pays_taxi&&o.payment_method==='click'&&Boolean((await tx.query("SELECT 1 FROM payments WHERE order_id=$1 AND status='verified' AND amount=$2",[d.order_id,o.total])).rows[0]);
 }
 async function lockOrder(tx,id){
  const o=(await tx.query('SELECT id,status,payment_method,name,phone,total FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
@@ -84,7 +90,7 @@ export async function driverAccept(db,tg,orderId){
  return db.transaction(async tx=>{
   const o=await lockOrder(tx,order),d=await lockDelivery(tx,order);
   await approvedDriver(tx,id);
-  if(o.status!=='ready'||o.payment_method!=='cash')fail(409,'delivery_not_ready');
+  if(o.status!=='ready'||!(await canDispatchDelivery(tx,o,d)))fail(409,'delivery_not_ready');
   if(d.status==='assigned'&&String(d.driver_id)===id)return driverStatus({...o,...d});
   if(d.status!=='offered')fail(409,'delivery_not_offered');
   const assigned=(await tx.query("UPDATE deliveries SET status='assigned',driver_id=$2,updated_at=now() WHERE order_id=$1 RETURNING *",[order,id])).rows[0];
@@ -99,7 +105,7 @@ export async function driverAdvance(db,tg,orderId,action){
   const o=await lockOrder(tx,order),d=await lockDelivery(tx,order);
   await approvedDriver(tx,id);
   if(String(d.driver_id)!==id)fail(403,'delivery_not_assigned');
-  if(o.payment_method!=='cash')fail(409,'delivery_not_ready');
+  if(!(await canDispatchDelivery(tx,o,d)))fail(409,'delivery_not_ready');
   if(d.status===next&&(o.status==='ready'||(next==='delivered'&&o.status==='collected')))return next==='delivered'?publicStatus(d):driverStatus({...o,...d});
   if(o.status!=='ready'||d.status!==old)fail(409,'delivery_transition');
   const updated=(await tx.query('UPDATE deliveries SET status=$2,updated_at=now() WHERE order_id=$1 RETURNING *',[order,next])).rows[0];
@@ -114,7 +120,7 @@ export async function driverAdvance(db,tg,orderId,action){
 export function mountDeliveryPublic(api,db){
  api.get('/delivery/options',async(_req,res)=>{
   const s=await settings(db);
-  res.json({enabled:s.enabled,fee:s.enabled?s.fee:0});
+  res.json({enabled:s.enabled,fee:0,customer_pays_taxi:true});
  });
 }
 export function mountDeliveryStaff(api,db,notifyOffer){
@@ -124,7 +130,7 @@ export function mountDeliveryStaff(api,db,notifyOffer){
  api.post('/staff/delivery/settings',async(req,res)=>{
   requireOwner(req);const d=settingsSchema.parse(req.body);
   const row=(await db.query(`UPDATE delivery_settings SET enabled=$1,store_lat=$2,store_lng=$3,store_address=$4,fee=$5 WHERE singleton
-   RETURNING enabled,store_lat,store_lng,store_address,fee`,[d.enabled,d.store_lat,d.store_lng,d.store_address,d.fee])).rows[0];
+   RETURNING enabled,store_lat,store_lng,store_address,fee`,[d.enabled,d.store_lat,d.store_lng,d.store_address,0])).rows[0];
   res.json(row);
  });
  api.get('/staff/delivery/drivers',async(req,res)=>{
@@ -145,7 +151,7 @@ export function mountDeliveryStaff(api,db,notifyOffer){
   const id=uuid(req.params.id);
   const {offer,drivers,created}=await db.transaction(async tx=>{
    const o=await lockOrder(tx,id),d=await lockDelivery(tx,id);
-   if(o.status!=='ready'||o.payment_method!=='cash')fail(409,'delivery_not_ready');
+   if(o.status!=='ready'||!(await canDispatchDelivery(tx,o,d)))fail(409,'delivery_not_ready');
    if(d.status==='offered')return {offer:publicStatus(d),drivers:[],created:false};
    if(d.status!=='requested')fail(409,'delivery_transition');
    const drivers=await getApprovedDriverIds(tx);

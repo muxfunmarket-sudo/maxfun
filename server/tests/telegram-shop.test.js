@@ -8,7 +8,7 @@ import {mountTelegramShop} from '../telegram-shop.js';
 test('Telegram chat verifies own phone, hides sample items, and confirms the latest total exactly once',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','004_product_photos.sql','005_android_link.sql','006_catalog_sections.sql','007_on_request_catalog.sql','010_delivery.sql','011_telegram_shop.sql','015_catalog_archive.sql','016_catalog_barcodes.sql','019_product_variants.sql']){
+ for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','004_product_photos.sql','005_android_link.sql','006_catalog_sections.sql','007_on_request_catalog.sql','010_delivery.sql','026_customer_paid_taxi.sql','011_telegram_shop.sql','015_catalog_archive.sql','016_catalog_barcodes.sql','019_product_variants.sql','023_catalog_offers.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+f,import.meta.url),'utf8'));
  }
  await db.exec(`INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available,sample) VALUES
@@ -27,7 +27,7 @@ test('Telegram chat verifies own phone, hides sample items, and confirms the lat
   }
   throw Error('invalid test callback '+key);
  };
- const button=op=>replies.at(-1)[1].reply_markup.inline_keyboard.flat().find(b=>b.callback_data.split(':')[2]===op&&(op!=='category'||b.callback_data.endsWith(':water'))).callback_data;
+ const button=op=>replies.at(-1)[1].reply_markup.inline_keyboard.flat().find(b=>b.callback_data.split(':')[2]===op&&(op!=='category'||b.callback_data.endsWith(':drinks'))).callback_data;
  const count=async()=>Number((await db.query('SELECT count(*) FROM orders')).rows[0].count);
  await commands.get('shop')(context({},'group'),()=>passed++);
  await events.get('location')(context({message:{location:{latitude:40,longitude:71}}}),()=>passed++);
@@ -52,13 +52,15 @@ test('Telegram chat verifies own phone, hides sample items, and confirms the lat
  await callback(button('delivery'));
  assert.ok(replies.at(-1)[1].reply_markup.keyboard[0][0].request_location);
  await events.get('location')(context({message:{location:{latitude:40.1,longitude:71.2}}}),()=>passed++);
- assert.match(replies.at(-1)[0],/6\s500/);
+ assert.match(replies.at(-1)[0],/5\s500/);
+ assert.match(replies.at(-1)[0],/Taxi haqini haydovchiga alohida/);
+ assert.doesNotMatch(replies.at(-1)[0],/Yetkazish: 0/);
  assert.equal(await count(),0);
  const outdated=button('confirm');
  await db.query("UPDATE products SET price=6000 WHERE sku='test-a'");
  await callback(outdated);
  assert.equal(await count(),0);
- assert.match(replies.at(-1)[0],/7\s000/);
+ assert.match(replies.at(-1)[0],/6\s000/);
  const confirm=button('confirm');
  const a=context(),b=context();
  await Promise.all([callback(confirm,a),callback(confirm,b)]);
@@ -66,7 +68,7 @@ test('Telegram chat verifies own phone, hides sample items, and confirms the lat
  assert.equal(notices.length,1);
  const order=(await db.query('SELECT o.*,s.telegram_id,d.lat,d.lng FROM orders o JOIN sessions s ON o.customer=s.digest JOIN deliveries d ON d.order_id=o.id')).rows[0];
  assert.equal(order.phone,'+998901234567');
- assert.equal(Number(order.total),7000);
+ assert.equal(Number(order.total),6000);
  assert.equal(Number(order.telegram_id),77);
  assert.equal(Number(order.lat),40.1);
  assert.equal(Number(order.lng),71.2);

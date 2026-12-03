@@ -7,6 +7,7 @@ import {once} from 'node:events';
 import {mkdir,mkdtemp} from 'node:fs/promises';
 import {openDatabase} from '../db.js';
 import {bindAndroidLink,approveAndroidLink,ownPhone} from '../android-link.js';
+import {saveTelegramCustomer} from '../telegram-profile.js';
 import sharp from 'sharp';
 
 test('persisted cash pickup requests, authorization and staff transitions',async t=>{
@@ -26,7 +27,7 @@ test('persisted cash pickup requests, authorization and staff transitions',async
  await db.close();
  const key=randomBytes(32).toString('hex'),testBotToken='12345:'+randomBytes(32).toString('hex');let server,url;
  async function start(){
- server=spawn(process.execPath,['server/index.js'],{env:{...process.env,NODE_ENV:'test',BOT_TOKEN:testBotToken,TELEGRAM_WEBHOOK_SECRET:'',RECEIPT_TEST_MEMORY:'1',CLICK_INSTRUCTIONS:'QA ONLY',PORT:'0',OWNER_USERNAME:'owner',OWNER_PASSWORD:key},stdio:['ignore','pipe','inherit']});
+ server=spawn(process.execPath,['server/index.js'],{env:{...process.env,NODE_ENV:'test',BOT_TOKEN:testBotToken,TELEGRAM_WEBHOOK_SECRET:'',RECEIPT_STORAGE:'database',CLICK_INSTRUCTIONS:'QA ONLY',PORT:'0',OWNER_USERNAME:'owner',OWNER_PASSWORD:key},stdio:['ignore','pipe','inherit']});
  const line=await Promise.race([once(server.stdout,'data').then(([s])=>JSON.parse(s)),once(server,'exit').then(()=>{throw Error('Startup failed')})]);url='http://localhost:'+line.port+'/api/v1/';
  }
  async function stop(){if(server?.exitCode===null){const exit=once(server,'exit');server.kill();await exit}}
@@ -95,24 +96,29 @@ test('persisted cash pickup requests, authorization and staff transitions',async
  assert.equal((await req(path,{...v,activate:true},staff)).status,409);
  assert.equal((await (await req('checkout/quote',{items:[item]},a)).json()).total,5000);
  });
- await t.test('delivery quotes include the owner-set fee and driver address stays private',async()=>{
- assert.deepEqual(await (await req('delivery/options')).json(),{enabled:false,fee:0});
+ await t.test('delivery quotes exclude the driver fare and driver address stays private',async()=>{
+ assert.deepEqual(await (await req('delivery/options')).json(),{enabled:false,fee:0,customer_pays_taxi:true});
  const shipping={mode:'delivery',address:'QA manual landmark',lat:40.10,lng:71.10};
  assert.equal((await req('checkout/quote',{items,shipping},a)).status,409);
  const settings={enabled:true,store_address:'QA pickup',store_lat:40.00,store_lng:71.00,fee:6000};
  assert.equal((await req('staff/delivery/settings',settings,a)).status,403);
  assert.equal((await req('staff/delivery/settings',settings,staff)).status,200);
- assert.deepEqual(await (await req('delivery/options')).json(),{enabled:true,fee:6000});
+ assert.deepEqual(await (await req('delivery/options')).json(),{enabled:true,fee:0,customer_pays_taxi:true});
  const quote=await (await req('checkout/quote',{items,shipping},a)).json();
- assert.equal(quote.total,payload.total+6000);
- assert.equal(quote.delivery_fee,6000);
+ assert.equal(quote.total,payload.total);
+ assert.equal(quote.delivery_fee,0);
+ assert.equal(quote.customer_pays_taxi,true);
  const request={...payload,total:quote.total,shipping,key:randomUUID()};
- assert.equal((await req('orders',{...request,payment_method:'click'},a)).status,400);
+ const click=await req('orders',{...request,key:randomUUID(),payment_method:'click'},a);
+ assert.equal(click.status,200);
+ const clickId=(await click.json()).id;
+ const clickOrder=(await (await req('orders',undefined,a)).json()).find(o=>o.id===clickId);
+ assert.equal(clickOrder.payment_status,'awaiting_stock');assert.equal(clickOrder.instructions,null);
  const saved=await req('orders',request,a);
  assert.equal(saved.status,200);
  const deliveryOrder=await saved.json();
  const orders=await (await req('orders',undefined,a)).json();
- assert.deepEqual(orders.find(x=>x.id===deliveryOrder.id).delivery,{order_id:deliveryOrder.id,status:'requested',fee:6000});
+ assert.deepEqual(orders.find(x=>x.id===deliveryOrder.id).delivery,{order_id:deliveryOrder.id,status:'requested',fee:0,customer_pays_taxi:true});
  assert.ok(!(await (await req('orders',undefined,b)).json()).some(x=>x.id===deliveryOrder.id));
  const staffOrders=await (await req('staff/orders',undefined,staff)).json();
  const d=staffOrders.find(x=>x.id===deliveryOrder.id).delivery;
@@ -137,7 +143,9 @@ test('persisted cash pickup requests, authorization and staff transitions',async
  await stop();
  const linkDb=await openDatabase();
  try{
-  await linkDb.query('INSERT INTO telegram_customers(id) VALUES (141),(142)');
+  await saveTelegramCustomer(linkDb,{id:141,first_name:'  Muhammadali\n',last_name:' Yo‘ldoshev\u202E ',username:'not-persisted'});
+  await saveTelegramCustomer(linkDb,{id:141}); // Missing name cannot erase the verified profile.
+  await saveTelegramCustomer(linkDb,{id:142,first_name:'Other user'});
   assert.equal((await bindAndroidLink(linkDb,code,'141')).confirmation,confirmation);
   assert.equal(await bindAndroidLink(linkDb,code,'142'),null);
   assert.equal(await approveAndroidLink(linkDb,code,'141'),false);
@@ -151,11 +159,18 @@ test('persisted cash pickup requests, authorization and staff transitions',async
  assert.deepEqual(results.map(x=>x.status).sort(),['expired','linked']);
  const native=results.find(x=>x.status==='linked');
  const header={Authorization:'Bearer '+native.token};
+ assert.equal(native.display_name,'Muhammadali Yo‘ldoshev');
  const status=await fetch(url+'auth/android/status',{headers:header});
- assert.deepEqual(await status.json(),{linked:true,phone:'+998901234567'});
+ assert.deepEqual(await status.json(),{linked:true,phone:'+998901234567',display_name:'Muhammadali Yo‘ldoshev'});
  assert.equal((await fetch(url+'staff/orders',{headers:header})).status,403);
  const cookieOnly=await req('auth/android/status',undefined,'maxfun='+native.token);
  assert.equal((await cookieOnly.json()).linked,false);
+ assert.deepEqual(await (await fetch(url+'auth/profile',{headers:header})).json(),{
+  connected:true,display_name:'Muhammadali Yo‘ldoshev',phone_verified:true
+ });
+ assert.deepEqual(await (await req('auth/profile?telegram_id=141',undefined,b)).json(),{
+  connected:false,display_name:null,phone_verified:false
+ });
  });
  await t.test('individual grants, revocation, CLICK review, rejection, replay and fulfillment gate',()=>paymentScenario({req,session,staff,a,b,payload,testBotToken}));
 });

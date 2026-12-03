@@ -15,3 +15,9 @@ December 3, 2026. This is the tested pilot, not a claim that every item in [MAST
 | Growth | Not implemented as a general engine. | Approved promotions, bundles, loyalty, referrals and opt-in marketing. |
 
 Automated QA uses synthetic data and does not create live customer orders, transfer funds, or contact drivers. See [MAXFUN Business](docs/MAXFUN_BUSINESS_UZ.md), [archive notes](docs/CATALOG_ARCHIVE_UZ.md), [delivery](docs/TELEGRAM_DELIVERY_UZ.md), and [APK updates](docs/APK_UPDATE_UZ.md).
+
+## Customer navigation, promotions and taxi payment separation
+- Four fixed customer tabs, three interface languages, and system/light/dark preference. Native sign-in retains the trusted Telegram display name and offers optional permissions after login. Customer and Business launcher identities are distinct.
+- Owner-created, date-bounded SKU discounts are applied by server catalog and order calculations. Curated collections expose real active products with individual prices. Telegram promotion broadcasts use owner preview/confirmation and explicit recipient consent.
+- New taxi checkouts record zero store delivery fee and tell the customer to pay the driver separately. Historic charges are unchanged. Goods paid through manual CLICK may be dispatched only after independent receipt/payment verification. This does not add customer credit or private accounts receivable.
+- See [customer and owner guide](docs/MAXFUN_NEXT_UZ.md) for current scope and launch gates.

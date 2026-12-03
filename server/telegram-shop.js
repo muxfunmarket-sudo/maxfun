@@ -1,6 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {calculateOrder,placeOrder} from './order-core.js';
 import {listPublicProducts} from './catalog.js';
+import {effectivePriceSql} from './catalog-offers.js';
 import {ownPhone} from './android-link.js';
 
 const ID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -8,12 +9,14 @@ const TG=/^[1-9]\d{0,15}$/;
 const SHOP_PHONE=/^\+998\d{9}$/;
 const MAX_LINES=20,MAX_QUANTITY=30;
 const categories={
+ drinks:['Ichimliklar','Напитки'],
  water:['Suv','Вода'],'soft-drinks':['Gazli ichimliklar','Газированные напитки'],
  juices:['Sharbatlar','Соки'],dairy:['Sut mahsulotlari','Молочные продукты'],meat:['Go‘sht va kolbasa','Мясо и колбаса'],
  bakery:['Non','Хлеб'],oils:['Yog‘lar','Масла'],chocolate:['Shokolad','Шоколад'],fresh:['Meva va sabzavot','Овощи и фрукты'],
  pantry:['Makaron va yorma','Макароны и крупы'],snacks:['Gazaklar','Закуски'],tea:['Choy va qahva','Чай и кофе'],
  household:['Uy-ro‘zg‘or','Товары для дома'],other:['Boshqa','Другое'],
 };
+const displayCategories=Object.entries(categories).filter(([id])=>!['water','soft-drinks','juices'].includes(id));
 const isPrivate=c=>c.chat?.type==='private'&&String(c.chat.id)===String(c.from?.id)&&TG.test(String(c.from?.id));
 const say=(c,u,r)=>String(c.from?.language_code||'').startsWith('ru')?r:u;
 const tidy=(v,n)=>String(v??'').replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/g,' ').trim().slice(0,n);
@@ -39,13 +42,13 @@ async function find(tx,q,c){
 }
 async function variants(tx,c,d,id){
  const group=(await tx.query('SELECT name_uz,name_ru FROM product_groups WHERE id=$1',[id])).rows[0];
- const rows=group?(await tx.query('SELECT id,variant_label,price FROM products WHERE group_id=$1 AND archived_at IS NULL AND available AND NOT sample ORDER BY variant_position,id LIMIT 8',[id])).rows:[];
+ const rows=group?(await tx.query(`SELECT p.id,p.variant_label,${effectivePriceSql('p')} AS price FROM products p WHERE p.group_id=$1 AND p.archived_at IS NULL AND p.available AND NOT p.sample ORDER BY p.variant_position,p.id LIMIT 8`,[id])).rows:[];
  const text=rows.length?label(c,group)+': '+say(c,'hajm yoki turini tanlang.','выберите объём или вид.'):say(c,'Bu mahsulot variantlari hozir sotuvda yo‘q.','Варианты этого товара сейчас недоступны.');
  return [text,keyboard([...rows.map(v=>[btn(c,d,'add',tidy(v.variant_label,45)+' · '+money(c,v.price),tidy(v.variant_label,45)+' · '+money(c,v.price),v.id)]),[cartButton(c,d),btn(c,d,'search','Qidirish','Поиск')]])];
 }
 async function cart(tx,c,d){
  const rows=[[btn(c,d,'search','Mahsulot qidirish','Поиск товара'),btn(c,d,'categories','Toifalar','Категории')]];
- const ps=new Map((d.items.length?(await tx.query('SELECT id,name_uz,name_ru,price,available,sample FROM products WHERE id=ANY($1::uuid[]) AND archived_at IS NULL',[d.items.map(p=>p.id)])).rows:[]).map(p=>[p.id,p]));
+ const ps=new Map((d.items.length?(await tx.query(`SELECT p.id,p.name_uz,p.name_ru,${effectivePriceSql('p')} AS price,p.available,p.sample FROM products p WHERE p.id=ANY($1::uuid[]) AND p.archived_at IS NULL`,[d.items.map(p=>p.id)])).rows:[]).map(p=>[p.id,p]));
  const list=[say(c,'🛒 MAXFUN · Savat','🛒 MAXFUN · Корзина')];
  let subtotal=0,invalid=false;
  for(const {id,quantity} of d.items){
@@ -72,8 +75,11 @@ const review=c=>say(c,'Naqd buyurtmani tasdiqlash','Подтверждение �
 function reviewCard(c,d){
  const q=d.quote;
  const list=[review(c),...q.lines.map(line=>tidy(line.name,70)+' × '+line.quantity+' · '+money(c,line.price*line.quantity))];
- list.push(d.shipping.mode==='delivery'?say(c,'Yetkazish: ','Доставка: ')+money(c,q.delivery_fee??0)+(d.shipping.address?' · '+tidy(d.shipping.address,170):say(c,' · Lokatsiya olindi',' · Геолокация получена')):say(c,'Do‘kondan olib ketish','Самовывоз'));
- list.push(say(c,'Jami: ','Итого: ')+money(c,q.total));
+ if(d.shipping.mode==='delivery'){
+  list.push(d.shipping.address?say(c,'Manzil: ','Адрес: ')+tidy(d.shipping.address,170):say(c,'Yetkazish lokatsiyasi olindi.','Геолокация доставки получена.'));
+  list.push(q.customer_pays_taxi?say(c,'Taxi haqini haydovchiga alohida to‘laysiz. Narxini haydovchi bilan kelishasiz.','Такси оплачивается отдельно водителю. Стоимость согласуйте с водителем.'):say(c,'Yetkazish: ','Доставка: ')+money(c,q.delivery_fee??0));
+ }else list.push(say(c,'Do‘kondan olib ketish','Самовывоз'));
+ list.push((q.customer_pays_taxi?say(c,'Mahsulotlar jami: ','Итого за товары: '):say(c,'Jami: ','Итого: '))+money(c,q.total));
  return [list.join('\n'),{...keyboard([[btn(c,d,'confirm','Tasdiqlash','Подтвердить')],[cartButton(c,d),resetButton(c,d)]]),protect_content:true}];
 }
 const success=(c,d)=>[say(c,'Buyurtma qabul qilindi: #','Заказ принят: #')+String(d.placed_order).slice(0,8),keyboard([[btn(c,d,'new','Yangi buyurtma','Новый заказ')]])];
@@ -114,7 +120,7 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
  async function showReview(tx,c,d){
   try{
    const q=await calculate(tx,d.items,d.shipping);
-   d.quote={total:q.total,delivery_fee:q.delivery_fee??0,lines:q.lines};
+   d.quote={total:q.total,delivery_fee:q.delivery_fee??0,customer_pays_taxi:!!q.customer_pays_taxi,lines:q.lines};
    d.phase='review';
    return reviewCard(c,d);
   }catch(e){
@@ -150,7 +156,7 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
     let current;
     try{current=await calculate(tx,d.items,d.shipping);}
     catch(e){if(!recoverable(e))throw e;d.revision=rev();return {reply:await showReview(tx,c,d)};}
-    if(current.total!==d.quote.total||(current.delivery_fee??0)!==d.quote.delivery_fee||
+    if(current.total!==d.quote.total||(current.delivery_fee??0)!==d.quote.delivery_fee||!!current.customer_pays_taxi!==!!d.quote.customer_pays_taxi||
      JSON.stringify(current.lines.map(i=>[i.id,i.quantity,i.price,i.name]))!==JSON.stringify(d.quote.lines.map(i=>[i.id,i.quantity,i.price,i.name]))){
      d.revision=rev();
      return {reply:await showReview(tx,c,d)};
@@ -173,7 +179,7 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
    revise(d);
    if(op==='cart')return {reply:await cart(tx,c,d),clear:wasKeyboard};
    if(op==='search'){d.phase='search';return {reply:[say(c,'Mahsulot nomi yoki SKU kodini yozing.','Введите название товара или артикул.'),keyboard([[cartButton(c,d)]])],clear:wasKeyboard};}
-   if(op==='categories')return {reply:[say(c,'Toifani tanlang.','Выберите категорию.'),keyboard([...Object.entries(categories).map(([id,v])=>[btn(c,d,'category',...v,id)]),[cartButton(c,d)]])],clear:wasKeyboard};
+   if(op==='categories')return {reply:[say(c,'Toifani tanlang.','Выберите категорию.'),keyboard([...displayCategories.map(([id,v])=>[btn(c,d,'category',...v,id)]),[cartButton(c,d)]])],clear:wasKeyboard};
    if(op==='category'&&Object.hasOwn(categories,key))return {reply:results(c,d,await find(tx,null,key))};
    if(op==='var'&&ID.test(key))return {reply:await variants(tx,c,d,key),clear:wasKeyboard};
    if((op==='add'||op==='remove')&&ID.test(key)){

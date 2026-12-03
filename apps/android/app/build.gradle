@@ -9,14 +9,14 @@ android {
         applicationId (staffBuild ? "uz.maxfun.market.staff" : "uz.maxfun.market")
         if (staffBuild) {
             resValue 'string', 'maxfun_staff_app_name', 'MAXFUN Business'
-            manifestPlaceholders = [maxfunAppLabel: '@string/maxfun_staff_app_name', maxfunActivityLabel: '@string/maxfun_staff_app_name']
+            manifestPlaceholders = [maxfunAppLabel: '@string/maxfun_staff_app_name', maxfunActivityLabel: '@string/maxfun_staff_app_name', maxfunLauncher: '@mipmap/maxfun_business', maxfunSplashTheme: '@style/AppTheme.MaxfunBusinessSplash']
         } else {
-            manifestPlaceholders = [maxfunAppLabel: '@string/app_name', maxfunActivityLabel: '@string/title_activity_main']
+            manifestPlaceholders = [maxfunAppLabel: '@string/app_name', maxfunActivityLabel: '@string/title_activity_main', maxfunLauncher: '@mipmap/maxfun_market', maxfunSplashTheme: '@style/AppTheme.NoActionBarLaunch']
         }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (staffBuild ? 3 : 8)
-        versionName (staffBuild ? "1.0.2" : "1.0.7")
+        versionCode (staffBuild ? 4 : 9)
+        versionName (staffBuild ? "1.0.3" : "1.0.8")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

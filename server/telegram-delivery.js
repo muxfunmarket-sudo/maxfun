@@ -28,7 +28,7 @@ const statusLabel=(ru,status)=>({
 export function taxiOffer(offer,ru=false){
  return {
   text:msg(ru,'🚕 MAXFUN · Yangi yetkazish','🚕 MAXFUN · Новая доставка')+' '+ref(offer.order_id)+'\n'+
-   msg(ru,'Yetkazish haqi: ','Стоимость доставки: ')+amount(ru,offer.fee)+'\n'+
+   (offer.customer_pays_taxi?msg(ru,'Taxi haqini mijoz sizga alohida to‘laydi.','Клиент оплатит поездку вам отдельно.'):msg(ru,'Yetkazish haqi: ','Стоимость доставки: ')+amount(ru,offer.fee))+'\n'+
    msg(ru,'Manzil faqat buyurtma sizga biriktirilgach ko‘rinadi.','Адрес откроется только назначенному водителю.'),
   options:keyboard([[action(msg(ru,'Qabul qilish','Принять заказ'),'taxi:accept:'+offer.order_id)]])
  };
@@ -59,8 +59,14 @@ export function taxiAssigned(order,ru=false){
  ];
  if(tidy(order.name))text.push(msg(ru,'Mijoz: ','Клиент: ')+tidy(order.name,100));
  if(tidy(order.phone))text.push(msg(ru,'Telefon: ','Телефон: ')+tidy(order.phone,30));
- if(order.total!=null)text.push(msg(ru,'Olinadigan jami: ','Сумма к оплате: ')+amount(ru,order.total));
- text.push(msg(ru,'Yetkazish haqi: ','Стоимость доставки: ')+amount(ru,order.fee));
+ if(order.customer_pays_taxi){
+  if(order.payment_method==='click')text.push(msg(ru,'Mahsulotlar CLICK orqali to‘langan. Mahsulot uchun pul olmang.','Товары оплачены через CLICK. Не берите за них оплату.'));
+  else text.push(msg(ru,'Do‘kon uchun olinadigan mahsulot puli: ','За товары к получению для магазина: ')+amount(ru,order.collect_amount));
+  text.push(msg(ru,'Taxi haqini mijoz sizga alohida to‘laydi.','Клиент оплатит поездку вам отдельно.'));
+ }else{
+  if(order.total!=null)text.push(msg(ru,'Olinadigan jami: ','Сумма к оплате: ')+amount(ru,order.total));
+  text.push(msg(ru,'Yetkazish haqi: ','Стоимость доставки: ')+amount(ru,order.fee));
+ }
  return {text:text.join('\n'),options:{...keyboard(rows),protect_content:true}};
 }
 
@@ -119,7 +125,7 @@ export function mountTelegramDelivery(bot,db,backend={driverRegister,driverFeed,
   const currentlyApproved=new Set((await backend.getApprovedDriverIds(db)).map(String));
   const recipients=[...new Set((approvedTelegramIds??[]).map(String))].filter(id=>/^[1-9][0-9]{0,15}$/.test(id)&&currentlyApproved.has(id));
   // This card deliberately cannot forward anything beyond a reference and the delivery fee.
-  const card=taxiOffer({order_id:orderId,fee:offer?.fee});
+  const card=taxiOffer({order_id:orderId,fee:offer?.fee,customer_pays_taxi:offer?.customer_pays_taxi===true});
   let sent=0,failed=0;
   for(let i=0;i<recipients.length;i+=6){
    const answers=await Promise.allSettled(recipients.slice(i,i+6).map(id=>bot.telegram.sendMessage(id,card.text,card.options)));

@@ -2,6 +2,7 @@ import {parse} from 'csv-parse/sync';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import sharp from 'sharp';
+import {effectivePriceSql} from './catalog-offers.js';
 const safe=z.string().trim().min(1).max(160).refine(v=>!/^[-+=@\t\r\n]/.test(v));
 const number=z.string().regex(/^\d{1,9}$/).transform(Number);
 const row=z.object({sku:safe,name_uz:safe,name_ru:safe,price:number.pipe(z.number().min(1).max(100000000)),stock:number}).strict();
@@ -70,23 +71,23 @@ export async function listPublicProducts(db,{q='',offset=0,category=null,availab
   SELECT COALESCE(p.group_id,p.id) AS card_id,p.group_id,bool_and(p.sample) AS sample,min(p.sku) AS sku
   FROM products p LEFT JOIN product_groups g ON g.id=p.group_id
   WHERE p.archived_at IS NULL AND (NOT $5::boolean OR (p.available AND NOT p.sample))
-    AND ($4::text IS NULL OR p.category=$4)
+    AND ($4::text IS NULL OR p.category=$4 OR ($4='drinks' AND p.category IN ('water','soft-drinks','juices')))
     AND (p.name_uz ILIKE $1 OR p.name_ru ILIKE $1 OR p.sku=$2 OR p.barcode=$6 OR g.name_uz ILIKE $1 OR g.name_ru ILIKE $1
       OR ($2<>'' AND g.id IS NOT NULL AND (catalog_name_key(g.name_uz)=catalog_name_key($2) OR catalog_name_key(g.name_ru)=catalog_name_key($2))))
   GROUP BY 1,2 ORDER BY sample,sku,card_id LIMIT 24 OFFSET $3
  ), details AS (
-  SELECT m.card_id,p.id,p.name_uz,p.name_ru,p.sku,p.price,p.category,p.sample,p.available,p.group_id,p.variant_label,p.variant_position,
+  SELECT m.card_id,p.id,p.name_uz,p.name_ru,p.sku,${effectivePriceSql('p')} AS price,p.price AS regular_price,p.category,p.sample,p.available,p.group_id,p.variant_label,p.variant_position,
    CASE WHEN ph.product_id IS NOT NULL THEN p.id WHEN g.shared_jpeg_base64 IS NOT NULL THEN g.id END AS photo_id
   FROM matching m JOIN products p ON (m.group_id IS NULL AND p.id=m.card_id) OR p.group_id=m.group_id
   LEFT JOIN product_groups g ON g.id=p.group_id LEFT JOIN product_photos ph ON ph.product_id=p.id
   WHERE p.archived_at IS NULL AND (NOT $5::boolean OR (p.available AND NOT p.sample))
  )
  SELECT m.card_id AS id,r.sku,COALESCE(g.name_uz,r.name_uz) AS name_uz,COALESCE(g.name_ru,r.name_ru) AS name_ru,
-  r.price,r.category,r.sample,r.available,
+  r.price,r.regular_price,r.category,r.sample,r.available,
   CASE WHEN r.available AND NOT r.sample THEN 999 ELSE 0 END AS stock,
   ph.photo_id IS NOT NULL AS has_photo,ph.photo_id,
   CASE WHEN m.group_id IS NULL THEN '[]'::jsonb ELSE (
-   SELECT jsonb_agg(jsonb_build_object('id',d.id,'label',d.variant_label,'price',d.price,'available',d.available AND NOT d.sample,
+   SELECT jsonb_agg(jsonb_build_object('id',d.id,'label',d.variant_label,'price',d.price,'regular_price',d.regular_price,'available',d.available AND NOT d.sample,
       'has_photo',d.photo_id IS NOT NULL,'photo_id',d.photo_id) ORDER BY d.variant_position)
    FROM details d WHERE d.card_id=m.card_id
   ) END AS variants
@@ -151,7 +152,7 @@ export function mountCatalog(api,db){
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
  res.json((await db.query(`SELECT id,name_uz,name_ru,price,available,category,sample,sku,barcode FROM products
- WHERE archived_at IS NULL AND (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku ILIKE $1 OR barcode=$3) ORDER BY sample,sku LIMIT 24 OFFSET $2`,['%'+q+'%',offset,q.normalize('NFKC').trim().toUpperCase()])).rows);
+ WHERE archived_at IS NULL AND (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku ILIKE $1 OR barcode=$3) AND (NOT $4::boolean OR (available AND NOT sample)) ORDER BY sample,sku LIMIT 24 OFFSET $2`,['%'+q+'%',offset,q.normalize('NFKC').trim().toUpperCase(),req.query.sellable==='1'])).rows);
  });
  api.post('/staff/catalog/products/:id/update',async(req,res)=>{
  const id=z.uuid().parse(req.params.id);

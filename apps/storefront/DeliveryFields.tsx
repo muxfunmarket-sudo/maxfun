@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {device,native} from './native';
 
 export type Shipping={mode:'pickup'}|{mode:'delivery';address:string;lat?:number;lng?:number};
-export type DeliveryOptions={enabled:boolean;fee:number};
+export type DeliveryOptions={enabled:boolean;fee:number;customer_pays_taxi?:boolean};
 
 function readLocation():Promise<{lat:number;lng:number}> {
  if(native)return device.getForegroundLocation();
@@ -15,7 +15,8 @@ function readLocation():Promise<{lat:number;lng:number}> {
  });
 }
 
-export function DeliveryFields({ru,value,options,onChange}:{ru:boolean;value:Shipping;options:DeliveryOptions;onChange:(value:Shipping)=>void}){
+export function DeliveryFields({ru,locale,value,options,onChange}:{ru:boolean;locale?:'uz'|'ru'|'en';value:Shipping;options:DeliveryOptions;onChange:(value:Shipping)=>void}){
+ const t=(u:string,r:string,e:string)=>locale==='en'?e:ru?r:u;
  const requestId=useRef(0);
  const latest=useRef(value);
  const enabled=useRef(options.enabled);
@@ -42,26 +43,26 @@ export function DeliveryFields({ru,value,options,onChange}:{ru:boolean;value:Shi
    if(id===requestId.current)setGps('error');
   }
  };
- const fee=new Intl.NumberFormat(ru?'ru-RU':'uz-UZ').format(options.fee)+(ru?' сум':' so‘m');
  return <fieldset className="delivery-fieldset">
-  <legend>{ru?'Получение заказа':'Buyurtmani olish'}</legend>
-  <label className="check-line"><input type="radio" name="shippingMode" value="pickup" checked={!options.enabled||value.mode==='pickup'} onChange={()=>choose('pickup')}/> {ru?'Самовывоз (бесплатно)':'Do‘kondan olib ketish (bepul)'}</label>
-  {options.enabled&&<label className="check-line"><input type="radio" name="shippingMode" value="delivery" checked={value.mode==='delivery'} onChange={()=>choose('delivery')}/> {ru?'Доставка: ':'Yetkazib berish: '}{fee}</label>}
+  <legend>{t("Buyurtmani olish","Получение заказа","How to receive your order")}</legend>
+  <label className="check-line"><input type="radio" name="shippingMode" value="pickup" checked={!options.enabled||value.mode==='pickup'} onChange={()=>choose('pickup')}/> {t("Do‘kondan olib ketish (bepul)","Самовывоз (бесплатно)","Store pickup (free)")}</label>
+  {options.enabled&&<label className="check-line"><input type="radio" name="shippingMode" value="delivery" checked={value.mode==='delivery'} onChange={()=>choose('delivery')}/> {t("Taxi orqali yetkazish","Доставка на такси","Taxi delivery")}</label>}
   {options.enabled&&value.mode==='delivery'&&<>
-   <label>{ru?'Адрес и ориентир':'Manzil va mo‘ljal'}
+   <small>{t("Taxi haqini haydovchiga alohida to‘laysiz. Narxi buyurtma jami summasiga kirmaydi va oldindan aniq emas.","Оплата такси водителю отдельно. Цена поездки не входит в сумму заказа и заранее не известна.","Pay the driver separately. The fare is not included and is not known in advance.")}</small>
+   <label>{t("Manzil va mo‘ljal","Адрес и ориентир","Address and landmark")}
     <input value={value.address} maxLength={300} required={value.lat==null||value.lng==null}
-     placeholder={ru?'Махалля, улица, дом, ориентир':'Mahalla, ko‘cha, uy, mo‘ljal'}
+     placeholder={t("Mahalla, ko‘cha, uy, mo‘ljal","Махалля, улица, дом, ориентир","Neighborhood, street, number, landmark")}
      onChange={e=>onChange({...value,address:e.target.value})}/>
    </label>
-   <small>{ru?'Введите адрес или укажите примерное местоположение. Ориентир поможет водителю.':'Manzil yozing yoki taxminiy joylashuvni belgilang. Mo‘ljal haydovchiga yordam beradi.'}</small>
+   <small>{t("Manzil yozing yoki taxminiy joylashuvni belgilang. Mo‘ljal haydovchiga yordam beradi.","Введите адрес или укажите примерное местоположение. Ориентир поможет водителю.","Enter an address or share approximate location. A landmark can help the driver.")}</small>
    <div>
-    <button type="button" disabled={gps==='busy'} onClick={()=>void locate()}>{gps==='busy'?(ru?'Определяем…':'Aniqlanmoqda…'):(ru?'Указать моё местоположение':'Joylashuvimni belgilash')}</button>
+    <button type="button" disabled={gps==='busy'} onClick={()=>void locate()}>{gps==='busy'?(t("Aniqlanmoqda…","Определяем…","Locating…")):(t("Joylashuvimni belgilash","Указать моё местоположение","Use my location"))}</button>
     {value.lat!=null&&value.lng!=null&&<>
-     <span role="status">{ru?'Местоположение добавлено':'Joylashuv belgilandi'}</span>
-     <button type="button" onClick={()=>{requestId.current++;setGps('idle');onChange({mode:'delivery',address:value.address})}}>{ru?'Убрать местоположение':'Joylashuvni olib tashlash'}</button>
+     <span role="status">{t("Joylashuv belgilandi","Местоположение добавлено","Location added")}</span>
+     <button type="button" onClick={()=>{requestId.current++;setGps('idle');onChange({mode:'delivery',address:value.address})}}>{t("Joylashuvni olib tashlash","Убрать местоположение","Remove location")}</button>
     </>}
    </div>
-   {gps==='error'&&<p role="status">{ru?'Не удалось определить местоположение. Введите адрес и ориентир.':'Joylashuv aniqlanmadi. Manzil va mo‘ljalni yozing.'}</p>}
+   {gps==='error'&&<p role="status">{t("Joylashuv aniqlanmadi. Manzil va mo‘ljalni yozing.","Не удалось определить местоположение. Введите адрес и ориентир.","Could not get your location. Enter an address and a landmark.")}</p>}
   </>}
  </fieldset>;
 }

@@ -58,6 +58,15 @@ test('quote and checkout batch 100 cart lines, retain snapshots, and replay once
  await db.query("UPDATE products SET archived_at=now(),archive_generation='qa-order' WHERE id=$1",[items[3].id]);
  await assert.rejects(calculateOrder(db,[items[3]]),{code:'product_unavailable'});
  await db.query("UPDATE products SET price=100000000 WHERE id=$1",[items[0].id]);
+ await db.query("UPDATE delivery_settings SET enabled=true,store_lat=40,store_lng=71,store_address='QA store',fee=8100");
+ const shipping={mode:'delivery',address:'QA customer address'};
+ const direct=await calculateOrder(db,items.slice(1,3),shipping);
+ assert.equal(direct.customer_pays_taxi,true);
+ assert.equal(direct.delivery_fee,0);
+ assert.equal(direct.total,15000);
+ const click=await placeOrder(db,actor,{...other,key:randomUUID(),payment_method:'click',shipping});
+ const snapshot=(await db.query('SELECT o.delivery_fee,p.status,p.amount,p.destination,d.customer_pays_taxi FROM orders o JOIN payments p ON p.order_id=o.id JOIN deliveries d ON d.order_id=o.id WHERE o.id=$1',[click.id])).rows[0];
+ assert.deepEqual(snapshot,{delivery_fee:0,status:'awaiting_stock',amount:15000,destination:null,customer_pays_taxi:true});
  const large={...body,key:randomUUID(),items:[{id:items[0].id,quantity:999}],total:99_900_000_000};
  await assert.rejects(placeOrder(db,actor,{...large,payment_method:'click'}),{code:'click_total_limit'});
  assert.equal((await db.query('SELECT id FROM orders WHERE customer=$1 AND request_key=$2',[actor,large.key])).rows.length,0);

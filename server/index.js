@@ -1,3 +1,4 @@
+import {effectivePriceSql,mountPublicCatalogOffers,mountStaffCatalogOffers} from './catalog-offers.js';
 import {mountStaffDispatch,guardOrderStaff} from './staff-dispatch.js';
 import {mountDriverQr} from './driver-qr.js';
 import {mountDeliveryLive} from './delivery-live.js';
@@ -56,6 +57,16 @@ mountStaffApkUpload(api,db);
 mountDeliveryPublic(api,db);
 mountAndroidLink(api,db);
 mountAppUpdate(api);
+mountPublicCatalogOffers(api,db);
+api.get('/store/contact',(_req,res)=>{
+ const place=String(process.env.STORE_PUBLIC_COORDINATES||'').trim();
+ const pattern=/^(-?[0-9]{1,3}(?:\.[0-9]{1,8})?),(-?[0-9]{1,3}(?:\.[0-9]{1,8})?)$/;
+ const match=pattern.exec(place);
+ const mapUrl=match&&Math.abs(Number(match[1]))<=90&&Math.abs(Number(match[2]))<=180?
+  'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(match[1]+','+match[2]):null;
+ const address=String(process.env.STORE_PUBLIC_ADDRESS||'').trim().slice(0,200);
+ res.json({name:'Oken Market',phone:'+998910467712',...(address?{address}:{}),...(mapUrl?{mapUrl}:{})});
+});
 api.post('/session',async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
 const attempts=new Map();
 setInterval(()=>{for(const [key,item] of attempts)if(item.until<Date.now())attempts.delete(key)},60000).unref();
@@ -67,15 +78,15 @@ mountPublicProductPhotos(api,db);
 api.get('/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
- const category=productCategory.optional().parse(req.query.category);
+ const category=z.union([productCategory,z.literal('drinks')]).optional().parse(req.query.category);
  // Small compatibility window for installed APK 1.0.5 and earlier: send real purchasable IDs.
  if(req.query.grouped==='1')return res.json(await listPublicProducts(db,{q,offset,category:category??null}));
- const rows=(await db.query(`SELECT p.id,p.sku,p.name_uz,p.name_ru,p.price,p.category,p.sample,p.available,
+ const rows=(await db.query(`SELECT p.id,p.sku,p.name_uz,p.name_ru,${effectivePriceSql('p')} AS price,p.category,p.sample,p.available,
  CASE WHEN p.available AND NOT p.sample THEN 999 ELSE 0 END AS stock,
  (g.shared_jpeg_base64 IS NOT NULL OR EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id)) AS has_photo
  FROM products p LEFT JOIN product_groups g ON g.id=p.group_id WHERE p.archived_at IS NULL
  AND (p.name_uz ILIKE $1 OR p.name_ru ILIKE $1 OR p.sku=$2 OR p.barcode=upper(trim($2)))
- AND ($4::text IS NULL OR p.category=$4) ORDER BY p.sample,p.sku LIMIT 24 OFFSET $3`,['%'+q+'%',q,offset,category??null])).rows;
+ AND ($4::text IS NULL OR p.category=$4 OR ($4='drinks' AND p.category IN ('water','soft-drinks','juices'))) ORDER BY p.sample,p.sku LIMIT 24 OFFSET $3`,['%'+q+'%',q,offset,category??null])).rows;
  res.json(rows);
 });
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
@@ -87,6 +98,8 @@ mountEmployees(api,db);
 mountPayments(api,db);
 api.post('/staff/catalog/products',express.json({limit:'3400kb'}));
 mountCatalog(api,db);
+api.use('/staff/catalog/offers',(req,res,next)=>{permit(req,'employees');next()});
+mountStaffCatalogOffers(api,db);
 mountSubstitutions(api,db);
 mountDeliveryStaff(api,db,telegram?.notifyOffer);
 mountStaffDispatch(api,db);
@@ -94,6 +107,7 @@ mountDriverQr(api,db,()=>telegram?.getBotUsername?.());
 mountDeliveryLive(api,db);
 api.post('/checkout/quote',async(req,res)=>res.json(await calculateOrder(db,req.body.items,req.body.shipping)));
 api.post('/orders',async(req,res)=>{
+ if(req.body?.payment_method==='click'&&process.env.CLICK_REQUIRE_TELEGRAM==='1'&&!req.session.telegram_id)fail(403,'click_login_required');
  const {created,...order}=await placeOrder(db,req.actor,req.body);
  if(created&&telegram?.notifyNewOrder)void Promise.resolve(telegram.notifyNewOrder(order.id)).catch(()=>{});
  res.json(order);
@@ -103,7 +117,7 @@ async function withProposals(rows,staff=false){
  const [proposals,deliveries]=await Promise.all([getOrderProposals(db,ids),getDeliveries(db,ids,{staff})]);
  return rows.map(o=>({...o,proposal:proposals.get(o.id)??null,delivery:deliveries.get(o.id)??null}));
 }
-api.get('/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,p.status AS payment_status,p.rejection, CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id])).rows)));
+api.get('/orders',async(req,res)=>{if(req.session.staff)fail(403,'forbidden');res.json(await withProposals((await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,p.status AS payment_status,p.rejection, CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id])).rows));});
 api.get('/staff/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,o.payment_method,o.claimed_by,(SELECT e.username FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee')) AS claimed_name,(SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'quantity',i.quantity)) FROM order_items i WHERE i.order_id=o.id) AS items
  FROM orders o ORDER BY (o.status IN ('new','accepted','ready')) DESC,o.created DESC LIMIT 100`)).rows,true)));

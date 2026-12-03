@@ -195,6 +195,13 @@ public class MaxfunDevicePlugin extends Plugin {
         super.handleOnPause();
     }
 
+    @PluginMethod public void getOptionalPermissionStates(PluginCall call) {
+        JSObject data = new JSObject();
+        data.put("location", getPermissionState("location").toString());
+        data.put("notifications", Build.VERSION.SDK_INT < 33 ? "system_default" : getPermissionState("notifications").toString());
+        call.resolve(data);
+    }
+
     @PluginMethod public void requestOptional(PluginCall call) {
         String kind = call.getString("kind", "");
         if (!kind.equals("notifications") && !kind.equals("location")) { call.reject("unknown_permission"); return; }

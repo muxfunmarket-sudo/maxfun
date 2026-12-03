@@ -17,8 +17,13 @@
 
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#FFF8F1</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="windowSplashScreenBackground">#142624</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/maxfun_market_splash</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+    </style>
+    <style name="AppTheme.MaxfunBusinessSplash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#201920</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/maxfun_business_splash</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 </resources>

@@ -73,3 +73,15 @@ test('accepted card exposes private assigned details, completion reply omits the
  assert.ok(h.replies.at(-1)[0].includes('Yetkazildi'));
  assert.ok(!h.replies.at(-1)[0].includes(order.address));
 });
+
+test('direct taxi records clearly separate a driver fare from cash goods or verified CLICK',()=>{
+ const direct={...order,fee:0,customer_pays_taxi:true};
+ const offer=taxiOffer(direct);
+ assert.match(offer.text,/mijoz sizga alohida/);
+ assert.doesNotMatch(offer.text,/0 so‘m|Synthetic destination/);
+ const cash=taxiAssigned({...direct,payment_method:'cash',collect_amount:57000});
+ assert.match(cash.text,/Do‘kon uchun olinadigan mahsulot puli: 57\s000/);
+ const prepaid=taxiAssigned({...direct,payment_method:'click',collect_amount:0});
+ assert.match(prepaid.text,/Mahsulot uchun pul olmang/);
+ assert.doesNotMatch(prepaid.text,/57\s000|0 so‘m/);
+});

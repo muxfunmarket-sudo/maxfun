@@ -9,7 +9,7 @@ import {mountCatalog} from '../catalog.js';
 test('optional barcode is normalized, unique per active catalog, and retains archived identities',async t=>{
  const db=new PGlite();
  const folder=new URL('../../database/migrations/',import.meta.url);
- for(const path of (await readdir(folder)).sort().filter(n=>Number(n.slice(0,3))<=19))await db.exec(await readFile(new URL(path,folder),'utf8'));
+ for(const path of (await readdir(folder)).sort().filter(n=>Number(n.slice(0,3))<=23))await db.exec(await readFile(new URL(path,folder),'utf8'));
  const app=express();app.use(express.json());mountCatalog(app,db);
  app.use((err,req,res,next)=>res.status(err?.name==='ZodError'?400:500).json({error:'invalid_request'}));
  const server=app.listen(0,'127.0.0.1');

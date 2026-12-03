@@ -1,3 +1,4 @@
+import {effectivePriceSql} from './catalog-offers.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {deliveryQuote,saveDelivery,shippingSchema} from './delivery.js';
@@ -14,8 +15,8 @@ export const orderSchema=z.object({
 
 async function goods(db,items,lock){
  const byId=new Map(items.map(item=>[item.id.toLowerCase(),item.quantity]));
- const {rows}=await db.query(`SELECT id,name_uz,price,sample,available FROM products
-  WHERE id=ANY($1::uuid[]) AND archived_at IS NULL ORDER BY id${lock?' FOR SHARE':''}`,[[...byId.keys()]]);
+ const {rows}=await db.query(`SELECT p.id,p.name_uz,${effectivePriceSql('p')} AS price,p.sample,p.available FROM products p
+  WHERE id=ANY($1::uuid[]) AND archived_at IS NULL ORDER BY id${lock?' FOR SHARE OF p':''}`,[[...byId.keys()]]);
  if(rows.length!==items.length||rows.some(p=>p.sample||!p.available))fail(409,'product_unavailable');
  const lines=rows.map(p=>({id:p.id,quantity:byId.get(p.id),name:p.name_uz,price:p.price}));
  // Catalog price, cart size and per-line quantity caps keep the integer sum safely below MAX_SAFE_INTEGER.
@@ -26,7 +27,7 @@ export async function calculateOrder(db,items,shipping){
  const normalized=shippingSchema.optional().parse(shipping);
  const base=await goods(db,cartSchema.parse(items),false);
  const dispatch=await deliveryQuote(db,normalized);
- return dispatch?{...base,delivery_fee:dispatch.fee,total:base.total+dispatch.fee}:base;
+ return dispatch?{...base,delivery_fee:dispatch.fee,customer_pays_taxi:true,total:base.total+dispatch.fee}:base;
 }
 
 export async function placeOrder(db,actor,input){
@@ -42,7 +43,6 @@ export async function placeOrder(db,actor,input){
   }
   if(data.payment_method==='click'&&!clickEnabled())fail(503,'click_unavailable');
   const shipping=await deliveryQuote(tx,data.shipping);
-  if(shipping&&data.payment_method==='click')fail(400,'delivery_cash_only');
   const base=await goods(tx,data.items,true);
   const total=base.total+(shipping?.fee??0);
   if(total!==data.total)fail(409,'price_changed');

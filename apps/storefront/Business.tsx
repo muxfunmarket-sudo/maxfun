@@ -1,9 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {native,request} from './native';
 import {useRetryKey,useStaffAction} from './StaffActions';
-const t=(a:string,b:string)=>localStorage.lang==='ru'?b:a;
+const t=(a:string,b:string,c=a)=>localStorage.lang==='en'?c:localStorage.lang==='ru'?b:a;
 const sum=(n:number)=>new Intl.NumberFormat(localStorage.lang==='ru'?'ru-RU':'uz-UZ').format(n)+' '+t('so‘m','сум');
-const labels:Record<string,string>={awaiting_stock:t('Tovarlar tekshirilmoqda','Проверяется наличие'),awaiting_receipt:t('Chek kutilmoqda','Ожидается чек'),review:t('To‘lov tekshirilmoqda','Проверяется платёж'),rejected:t('Chek rad etildi','Чек отклонён'),verified:t('To‘lov tasdiqlandi','Оплата подтверждена')};
+const paymentLabels=():Record<string,string>=>({awaiting_stock:t('Tovarlar tekshirilmoqda','Проверяется наличие',"Checking availability"),awaiting_receipt:t('Chek kutilmoqda','Ожидается чек',"Awaiting payment receipt"),review:t('To‘lov tekshirilmoqda','Проверяется платёж',"Checking payment"),rejected:t('Chek rad etildi','Чек отклонён',"Receipt rejected"),verified:t('To‘lov tasdiqlandi','Оплата подтверждена','Payment verified')});
 type Runner=(fn:()=>Promise<void>)=>void;
 type PayOrder={id:string,total:number,payment_status?:string,instructions?:string,rejection?:string,status:string};
 const receiptLimit=1048576;
@@ -14,20 +14,20 @@ export function OrderPayment({order:o,staff,run,refresh}:{order:PayOrder,staff:b
  if(!o.payment_status)return null;
  const send=async(action:string,data:object)=>{await request('orders/'+o.id+'/payment/'+action,{...data,key:retry.key(action,data)});await refresh();retry.complete()};
  return <section className="payment-workflow" aria-busy={!!pending}>
- <p className="payment-state" role="status" data-state={o.payment_status}>{'CLICK · '+labels[o.payment_status]}</p>{o.status!=='cancelled'&&<>
+ <p className="payment-state" role="status" data-state={o.payment_status}>{'CLICK · '+paymentLabels()[o.payment_status]}</p>{o.status!=='cancelled'&&<>
  {staff&&o.payment_status==='awaiting_stock'&&<button type="button" disabled={!!pending} onClick={()=>perform('confirm',async()=>{if(confirm(t('Mahsulotlar va yakuniy summani tekshirdingizmi?','Наличие и итоговая сумма проверены?')))await send('confirm-stock',{amount:Number(o.total),confirmed:true})})}>{pending?t('Tasdiqlanmoqda…','Подтверждаем…'):t('Tovarlar va summani tasdiqlash','Подтвердить наличие и сумму')}</button>}
  {!staff&&o.instructions&&<div className="payment-workspace"><p>{o.instructions}</p>{o.rejection&&<p className="payment-warning">{o.rejection}</p>}
- <label>{t('To‘lov cheki','Чек оплаты')}<input ref={input} type="file" disabled={!!pending} accept="image/png,image/jpeg,image/webp" onChange={e=>{
+ <label>{t('To‘lov cheki','Чек оплаты',"Payment receipt")}<input ref={input} type="file" disabled={!!pending} accept="image/png,image/jpeg,image/webp" onChange={e=>{
  const chosen=e.target.files?.[0];
- if(chosen&&chosen.size>receiptLimit){F(undefined);E(t('Chek hajmi 1 MB dan oshmasin.','Чек должен быть меньше 1 МБ.'));e.target.value='';return;}
+ if(chosen&&chosen.size>receiptLimit){F(undefined);E(t('Chek hajmi 1 MB dan oshmasin.','Чек должен быть меньше 1 МБ.',"The receipt must be under 1 MB."));e.target.value='';return;}
  E('');F(chosen);
- }}/></label><small className="workflow-hint">JPG, PNG, WebP · {t('1 MB gacha','до 1 МБ')}</small>
+ }}/></label><small className="workflow-hint">JPG, PNG, WebP · {t('1 MB gacha','до 1 МБ',"Up to 1 MB")}</small>
  {fileError&&<p role="alert" className="workflow-feedback">{fileError}</p>}
  <button type="button" disabled={!file||!!pending} onClick={()=>perform('upload',async()=>{
  if(!file||file.size>receiptLimit)return;
- const image=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error(t('Rasm o‘qilmadi.','Изображение не читается.')));r.readAsDataURL(file)});
+ const image=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error(t('Rasm o‘qilmadi.','Изображение не читается.',"Could not read the image.")));r.readAsDataURL(file)});
  await send('receipt',{image});F(undefined);if(input.current)input.current.value='';
- })}>{pending?t('Chek yuborilmoqda…','Отправляем чек…'):t('Chekni yuborish','Отправить чек')}</button>
+ })}>{pending?t('Chek yuborilmoqda…','Отправляем чек…',"Uploading receipt…"):t('Chekni yuborish','Отправить чек',"Upload receipt")}</button>
  </div>}
  </>}</section>
 }
@@ -43,7 +43,7 @@ function ReviewItem({row:r,run,refresh}:{row:Review,run:Runner,refresh:()=>Promi
  return <article className="payment-review-card" aria-busy={!!pending}>
  <div className="payment-review-heading"><div><small>{t('BUYURTMA','ЗАКАЗ')}</small><strong>#{r.order_id.slice(0,8)}</strong></div><div><small>{t('KUTILGAN SUMMA','ОЖИДАЕМАЯ СУММА')}</small><strong>{sum(r.amount)}</strong></div></div>
  <div className="payment-receipt">{native?<button className="workflow-secondary" type="button" disabled={!!pending} onClick={()=>perform('receipt',async()=>{if(image){I('');return}const result=await request('staff/payments/'+r.order_id+'/receipt?view=inline');I('data:image/jpeg;base64,'+result.image)})}>{pending==='receipt'?t('Chek ochilmoqda…','Открываем чек…'):image?t('Chekni yopish','Закрыть чек'):t('Chekni ochish','Открыть чек')}</button>:<a className="workflow-receipt-link" href={'/api/v1/staff/payments/'+r.order_id+'/receipt'} target="_blank" rel="noopener noreferrer">{t('Chekni ochish','Открыть чек')}</a>}</div>
- {image&&<img className="catalog-photo" src={image} alt={t('To‘lov cheki','Чек оплаты')}/>}
+ {image&&<img className="catalog-photo" src={image} alt={t('To‘lov cheki','Чек оплаты',"Payment receipt")}/>}
  <div className="payment-verify-fields">
  <label>{t('Bankdagi tranzaksiya raqami','Номер операции в банке')}<input disabled={!!pending} maxLength={100} autoComplete="off" autoCapitalize="off" value={ref} onChange={e=>R(e.target.value)}/></label>
  <label>{t('Kelib tushgan summa','Поступившая сумма')}<input disabled={!!pending} min={1} step={1} type="number" inputMode="numeric" value={amount} onChange={e=>A(e.target.value)}/></label>

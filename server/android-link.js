@@ -1,5 +1,6 @@
 import {randomBytes,randomInt,createHash} from 'node:crypto';
 import {z} from 'zod';
+import {getTelegramCustomerProfile,telegramDisplayName} from './telegram-profile.js';
 
 const digest=s=>createHash('sha256').update(s).digest('hex');
 const codeSchema=z.string().regex(/^[A-Za-z0-9_-]{32}$/);
@@ -31,14 +32,14 @@ export async function approveAndroidLink(db,code,id){
 }
 export async function consumeAndroidLink(db,code,proof){
  return db.transaction(async tx=>{
-  const link=(await tx.query(`SELECT l.approved,l.telegram_id,c.phone FROM android_links l LEFT JOIN telegram_customers c ON c.id=l.telegram_id
+  const link=(await tx.query(`SELECT l.approved,l.telegram_id,c.phone,c.telegram_first_name,c.telegram_last_name FROM android_links l LEFT JOIN telegram_customers c ON c.id=l.telegram_id
    WHERE l.code=$1 AND l.proof_hash=$2 AND l.expires>now() FOR UPDATE OF l`,[code,digest(proof)])).rows[0];
   if(!link)return {status:'expired'};
   if(!link.approved||!link.phone)return {status:'waiting'};
   const token=randomBytes(32).toString('hex');
   await tx.query("INSERT INTO sessions(digest,staff,expires,telegram_id,android_client) VALUES ($1,false,now()+ interval '7 days',$2,true)",[digest(token),link.telegram_id]);
   await tx.query('DELETE FROM android_links WHERE code=$1',[code]);
-  return {status:'linked',token,phone:link.phone};
+  return {status:'linked',token,phone:link.phone,display_name:telegramDisplayName(link)};
  });
 }
 export function mountAndroidLink(api,db){
@@ -54,7 +55,11 @@ export function mountAndroidLink(api,db){
  });
  api.get('/auth/android/status',async(req,res)=>{
   if(!req.session?.android_client||!req.session.telegram_id)return res.json({linked:false});
-  const customer=(await db.query('SELECT phone FROM telegram_customers WHERE id=$1',[req.session.telegram_id])).rows[0];
-  res.json(customer?.phone?{linked:true,phone:customer.phone}:{linked:false});
+  const customer=await getTelegramCustomerProfile(db,req.session.telegram_id);
+  res.json(customer?.phone?{linked:true,phone:customer.phone,display_name:telegramDisplayName(customer)}:{linked:false});
+ });
+ api.get('/auth/profile',async(req,res)=>{
+  const customer=await getTelegramCustomerProfile(db,req.session?.telegram_id);
+  res.json({connected:!!customer,display_name:telegramDisplayName(customer),phone_verified:!!customer?.phone});
  });
 }

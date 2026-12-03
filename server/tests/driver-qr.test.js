@@ -10,7 +10,7 @@ import {issueDriverQr,mountDriverQr,resolveDriverQr} from '../driver-qr.js';
 
 test('staff taxi QR is opaque, expires, and only resolves for an approved eligible driver',async t=>{
  const db=new PGlite();
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','013_driver_qr.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','013_driver_qr.sql','026_customer_paid_taxi.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  t.after(()=>db.close());
@@ -42,6 +42,13 @@ test('staff taxi QR is opaque, expires, and only resolves for an approved eligib
  assert.equal((await post(id,'cashier')).status,403);
  for(const blocked of [requested,notReady,click])assert.equal((await post(blocked,'operator')).status,409);
  assert.equal((await post(randomUUID(),'owner')).status,404);
+ await db.query("INSERT INTO payments(order_id,status,amount) VALUES ($1,'verified',19000)",[click]);
+ assert.equal((await post(click,'operator')).status,409,'historical delivery remains cash-only');
+ await db.query('UPDATE deliveries SET customer_pays_taxi=true,fee=0 WHERE order_id=$1',[click]);
+ const clickCode=new URL((await issueDriverQr(db,click,bot)).url).searchParams.get('start').slice(5);
+ assert.equal(await resolveDriverQr(db,clickCode,1101),click);
+ await db.query("UPDATE payments SET status='review' WHERE order_id=$1",[click]);
+ assert.equal(await resolveDriverQr(db,clickCode,1101),null);
  const response=await post(id,'operator');
  assert.equal(response.status,201);
  assert.equal(response.headers.get('cache-control'),'private, no-store');

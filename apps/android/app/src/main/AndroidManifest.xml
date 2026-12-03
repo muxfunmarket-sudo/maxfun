@@ -4,9 +4,9 @@
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="${maxfunLauncher}"
         android:label="${maxfunAppLabel}"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:roundIcon="${maxfunLauncher}"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
@@ -14,7 +14,7 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
             android:label="${maxfunActivityLabel}"
-            android:theme="@style/AppTheme.NoActionBarLaunch"
+            android:theme="${maxfunSplashTheme}"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">

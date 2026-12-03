@@ -4,7 +4,7 @@ import {DriverQr} from './DriverQr';
 
 type Driver={telegram_id:string,name:string,approved:boolean};
 type Settings={enabled:boolean,fee:number,store_address:string,store_lat:number|null,store_lng:number|null};
-export type OrderDelivery={status:string,fee:number,address?:string|null,lat?:number|null,lng?:number|null,store_address?:string|null,store_lat?:number|null,store_lng?:number|null,driver_id?:string|null,driver_name?:string|null};
+export type OrderDelivery={status:string,fee:number,customer_pays_taxi?:boolean,address?:string|null,lat?:number|null,lng?:number|null,store_address?:string|null,store_lat?:number|null,store_lng?:number|null,driver_id?:string|null,driver_name?:string|null};
 const label=(status:string,ru:boolean)=>({
  requested:ru?'Ожидает подтверждения':'Do‘kon tasdiqlashi kutilmoqda',
  offered:ru?'Предложено водителям':'Haydovchilarga taklif yuborildi',
@@ -25,14 +25,14 @@ function mapUrl(loc:string){return 'https://www.google.com/maps/search/?api=1&qu
 
 export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
  const t=(uz:string,rus:string)=>ru?rus:uz;
- const [open,O]=useState(false),[enabled,E]=useState(false),[fee,F]=useState(''),[address,A]=useState(''),[lat,L]=useState(''),[lng,G]=useState('');
+ const [open,O]=useState(false),[enabled,E]=useState(false),[address,A]=useState(''),[lat,L]=useState(''),[lng,G]=useState('');
  const [drivers,D]=useState<Driver[]>([]),[busy,B]=useState(false),[loading,W]=useState(true),[message,M]=useState(''),[error,X]=useState('');
  async function load(){
   W(true);
   try{
    const [state,list]=await Promise.all([api('staff/delivery/settings'),api('staff/delivery/drivers')]);
    const s:Settings=state.settings??state;
-   E(s.enabled);F(String(s.fee??''));A(s.store_address??'');L(s.store_lat==null?'':String(s.store_lat));G(s.store_lng==null?'':String(s.store_lng));D(list.drivers??list);X('');
+   E(s.enabled);A(s.store_address??'');L(s.store_lat==null?'':String(s.store_lat));G(s.store_lng==null?'':String(s.store_lng));D(list.drivers??list);X('');
   }catch{X(t('Sozlamalarni ochib bo‘lmadi.','Не удалось открыть настройки.'))}
   finally{W(false)}
  }
@@ -40,10 +40,10 @@ export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
  async function save(){
   B(true);X('');M('');
   try{
-   if(enabled&&(!lat.trim()||!lng.trim()||!fee.trim()||!address.trim()))throw Error('incomplete');
-   await api('staff/delivery/settings',{enabled,fee:fee===''?0:Number(fee),store_lat:lat===''?null:Number(lat),store_lng:lng===''?null:Number(lng),store_address:address.trim()});
+   if(enabled&&(!lat.trim()||!lng.trim()||!address.trim()))throw Error('incomplete');
+   await api('staff/delivery/settings',{enabled,fee:0,store_lat:lat===''?null:Number(lat),store_lng:lng===''?null:Number(lng),store_address:address.trim()});
    M(t('Yetkazish sozlamalari saqlandi.','Настройки доставки сохранены.'));onSaved?.();
-  }catch{X(t('Manzil, koordinata va yetkazish haqini tekshiring.','Проверьте адрес, координаты и стоимость доставки.'))}
+  }catch{X(t('Manzil va koordinatani tekshiring.','Проверьте адрес и координаты.'))}
   finally{B(false)}
  }
  function current(){
@@ -63,7 +63,7 @@ export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
  <div className="delivery-coords"><label>{t('Kenglik (lat)','Широта (lat)')}<input type="number" min="-90" max="90" step="any" inputMode="decimal" value={lat} onChange={e=>L(e.target.value)}/></label><label>{t('Uzunlik (lng)','Долгота (lng)')}<input type="number" min="-180" max="180" step="any" inputMode="decimal" value={lng} onChange={e=>G(e.target.value)}/></label></div>
  <button type="button" onClick={current}>{t('Do‘kon GPS nuqtasini olish','Получить GPS магазина')}</button>
  {point(lat||null,lng||null)&&<p><a href={mapUrl(point(lat,lng)!)} target="_blank" rel="noopener noreferrer">{t('Nuqtani xaritada tekshirish','Проверить точку на карте')}</a></p>}
- <label>{t('Yetkazish haqi (so‘m)','Стоимость доставки (сум)')}<input type="number" min="0" max="1000000" step="1" inputMode="numeric" value={fee} onChange={e=>F(e.target.value)}/></label>
+ <p>{t('Taxi haqini mijoz haydovchiga bevosita to‘laydi. MAXFUN buyurtmasiga bu haq qo‘shilmaydi.','Клиент платит за такси напрямую водителю. Магазин не включает поездку в заказ.')}</p>
  <label className="check-line"><input type="checkbox" checked={enabled} onChange={e=>E(e.target.checked)}/>{t('Yetkazish buyurtmalarini ochish','Открыть доставку')}</label>
  <button disabled={busy}>{t('Yetkazishni saqlash','Сохранить доставку')}</button></fieldset></form>
  <h3>{t('Haydovchilar','Водители')}</h3><p>{t('Haydovchi maxfunmarket_bot’ga /driver yuboradi. Faqat siz tasdiqlagan haydovchilarga taklif boradi.','Водитель отправляет /driver боту maxfunmarket_bot. Предложения получают только одобренные водители.')}</p>
@@ -72,8 +72,8 @@ export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}</details>;
 }
 
-export function DeliveryOrderCard({ru,staff,delivery,orderId,ready,refresh}:{ru:boolean,staff:boolean,delivery:OrderDelivery,orderId:string,ready:boolean,refresh:()=>Promise<void>}){
- const t=(uz:string,rus:string)=>ru?rus:uz;
+export function DeliveryOrderCard({ru,locale,staff,delivery,orderId,ready,refresh}:{ru:boolean,locale?:'uz'|'ru'|'en',staff:boolean,delivery:OrderDelivery,orderId:string,ready:boolean,refresh:()=>Promise<void>}){
+ const t=(uz:string,rus:string,en=uz)=>locale==='en'?en:ru?rus:uz;
  const [busy,B]=useState(false),[message,M]=useState(''),[error,E]=useState('');
  async function offer(){
   B(true);E('');M('');
@@ -88,7 +88,7 @@ export function DeliveryOrderCard({ru,staff,delivery,orderId,ready,refresh}:{ru:
  }
  const buyer=point(delivery.lat,delivery.lng),shop=point(delivery.store_lat,delivery.store_lng);
  return <aside className="order-proposal">
- <strong>{t('Yetkazish','Доставка')} · {label(delivery.status,ru)}</strong><p>{t('Yetkazish haqi','Стоимость доставки')}: {Number(delivery.fee).toLocaleString('ru-RU')} {t('so‘m','сум')}</p>
+ <strong>{locale==='en'?'Delivery':t('Yetkazish','Доставка')} · {locale==='en'?({requested:'Awaiting store confirmation',offered:'Finding a driver',assigned:'Driver accepted',picked_up:'Collected by taxi',pickup:'Collected by taxi',onroad:'On the way',on_road:'On the way',delivered:'Delivered',cancelled:'Cancelled'} as Record<string,string>)[delivery.status]||delivery.status:label(delivery.status,ru)}</strong><p>{delivery.customer_pays_taxi?(locale==='en'?'The taxi fare is paid directly to the driver and is not included.':t('Taxi haqini mijoz haydovchiga alohida to‘laydi. Narxi buyurtmaga kiritilmagan.','Клиент платит водителю отдельно. Цена поездки не входит в заказ.')):<>{t('Yetkazish haqi','Стоимость доставки')}: {Number(delivery.fee).toLocaleString('ru-RU')} {t('so‘m','сум')}</>}</p>
  {staff&&<>
  {delivery.address&&<p>{t('Mijoz manzili','Адрес клиента')}: {delivery.address}</p>}
  {delivery.store_address&&<p>{t('Do‘kon manzili','Адрес магазина')}: {delivery.store_address}</p>}

@@ -10,6 +10,7 @@ export const device=registerPlugin<{
  openApkUpdate(options:{url:string}):Promise<void>;
  getForegroundLocation():Promise<{lat:number;lng:number}>;
  getSignerFingerprint():Promise<{sha256?:string}>;
+ getOptionalPermissionStates():Promise<{notifications:string;location:string}>;
  requestOptional(options:{kind:'notifications'|'location'}):Promise<{state:string}>;
 }>('MaxfunDevice');
 let nativeToken:string|undefined;
@@ -66,7 +67,12 @@ export async function request(path:string,data?:unknown){
 export function initNative(back:()=>void){
  if(!native)return;
  let active=true;
- const handle=App.addListener('backButton',()=>{if(active)back()});
+ const handle=App.addListener('backButton',()=>{
+  if(!active)return;
+  const modal=document.querySelector<HTMLDialogElement>('dialog.native-permissions[open]');
+  if(modal){if(modal.dispatchEvent(new Event('cancel',{cancelable:true})))modal.close?.();return}
+  back();
+ });
  return ()=>{active=false;void handle.then(h=>h.remove()).catch(()=>{})};
 }
 export function tap(){if(native)void Haptics.impact({style:ImpactStyle.Light}).catch(()=>{});}
