@@ -1,3 +1,4 @@
+import {startStaffAlertWorker} from './staff-alert-outbox.js';
 import {mountTelegramShop} from './telegram-shop.js';
 import {mountTelegramStaff} from './staff-dispatch.js';
 import {mountTelegramDeliveryLive} from './delivery-live.js';
@@ -42,8 +43,10 @@ export function mountTelegram(api,db,session){
  const bot=new Telegraf(token);
  const delivery=mountTelegramDelivery(bot,db);
  const staff=mountTelegramStaff(bot,db);
+ let alertWorker;
+ const wakeAlerts=()=>alertWorker?.wake();
  mountTelegramDeliveryLive(bot,db);
- mountTelegramShop(bot,db,{onOrder:id=>staff.notifyNewOrder(id)});
+ mountTelegramShop(bot,db,{onOrder:wakeAlerts});
  const isPrivate=ctx=>ctx.chat?.type==='private'&&ctx.chat.id===ctx.from?.id;
  const ru=ctx=>ctx.from?.language_code==='ru';
  const choose=(ctx,uz,rus)=>ru(ctx)?rus:uz;
@@ -141,6 +144,8 @@ export function mountTelegram(api,db,session){
  const verified=await bot.telegram.getWebhookInfo();
  if(verified.url!==webhookUrl)throw new Error('telegram_webhook_wrong_origin');
  registeredBot=identity.username;
+ alertWorker??=startStaffAlertWorker(db,staff.notifyNewOrder);
+ alertWorker.wake();
  console.log(JSON.stringify({event:'telegram_webhook_ready'}));
  }catch(e){
  const code=Number(e?.response?.error_code);
@@ -150,5 +155,5 @@ export function mountTelegram(api,db,session){
  };
  setImmediate(()=>void register());
  }
- return {...delivery,notifyNewOrder:staff.notifyNewOrder,getBotUsername:()=>registeredBot};
+ return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,stopAlerts:()=>alertWorker?.stop()};
 }

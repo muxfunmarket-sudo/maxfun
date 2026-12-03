@@ -1,48 +1,73 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {native,request} from './native';
+import {useRetryKey,useStaffAction} from './StaffActions';
 const t=(a:string,b:string)=>localStorage.lang==='ru'?b:a;
+const sum=(n:number)=>new Intl.NumberFormat(localStorage.lang==='ru'?'ru-RU':'uz-UZ').format(n)+' '+t('so‘m','сум');
 const labels:Record<string,string>={awaiting_stock:t('Tovarlar tekshirilmoqda','Проверяется наличие'),awaiting_receipt:t('Chek kutilmoqda','Ожидается чек'),review:t('To‘lov tekshirilmoqda','Проверяется платёж'),rejected:t('Chek rad etildi','Чек отклонён'),verified:t('To‘lov tasdiqlandi','Оплата подтверждена')};
 type Runner=(fn:()=>Promise<void>)=>void;
 type PayOrder={id:string,total:number,payment_status?:string,instructions?:string,rejection?:string,status:string};
+const receiptLimit=1048576;
 export function OrderPayment({order:o,staff,run,refresh}:{order:PayOrder,staff:boolean,run:Runner,refresh:()=>Promise<void>}){
- const [file,F]=useState<File>();
+ const [file,F]=useState<File>(),[fileError,E]=useState('');
+ const input=useRef<HTMLInputElement>(null);
+ const {pending,perform}=useStaffAction(run),retry=useRetryKey();
  if(!o.payment_status)return null;
- const send=async(action:string,data:object)=>{await request('orders/'+o.id+'/payment/'+action,{...data,key:crypto.randomUUID()});await refresh()};
- return <section><p>CLICK · {labels[o.payment_status]}</p>{o.status!=='cancelled'&&<>
- {staff&&o.payment_status==='awaiting_stock'&&<button onClick={()=>run(async()=>{if(confirm(t('Mahsulotlar va yakuniy summani tekshirdingizmi?','Наличие и итоговая сумма проверены?')))await send('confirm-stock',{amount:Number(o.total),confirmed:true})})}>{t('Tovarlar va summani tasdiqlash','Подтвердить наличие и сумму')}</button>}
- {!staff&&o.instructions&&<><p>{o.instructions}</p>{o.rejection&&<p>{o.rejection}</p>}<label>{t('To‘lov cheki','Чек оплаты')}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>F(e.target.files?.[0])}/></label><button disabled={!file} onClick={()=>run(async()=>{
- if(!file||file.size>1048576)throw Error('1 MB');
- const image=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(file)});
- await send('receipt',{image});F(undefined);
- })}>{t('Chekni yuborish','Отправить чек')}</button></>}
+ const send=async(action:string,data:object)=>{await request('orders/'+o.id+'/payment/'+action,{...data,key:retry.key(action,data)});await refresh();retry.complete()};
+ return <section className="payment-workflow" aria-busy={!!pending}>
+ <p className="payment-state" role="status" data-state={o.payment_status}>{'CLICK · '+labels[o.payment_status]}</p>{o.status!=='cancelled'&&<>
+ {staff&&o.payment_status==='awaiting_stock'&&<button type="button" disabled={!!pending} onClick={()=>perform('confirm',async()=>{if(confirm(t('Mahsulotlar va yakuniy summani tekshirdingizmi?','Наличие и итоговая сумма проверены?')))await send('confirm-stock',{amount:Number(o.total),confirmed:true})})}>{pending?t('Tasdiqlanmoqda…','Подтверждаем…'):t('Tovarlar va summani tasdiqlash','Подтвердить наличие и сумму')}</button>}
+ {!staff&&o.instructions&&<div className="payment-workspace"><p>{o.instructions}</p>{o.rejection&&<p className="payment-warning">{o.rejection}</p>}
+ <label>{t('To‘lov cheki','Чек оплаты')}<input ref={input} type="file" disabled={!!pending} accept="image/png,image/jpeg,image/webp" onChange={e=>{
+ const chosen=e.target.files?.[0];
+ if(chosen&&chosen.size>receiptLimit){F(undefined);E(t('Chek hajmi 1 MB dan oshmasin.','Чек должен быть меньше 1 МБ.'));e.target.value='';return;}
+ E('');F(chosen);
+ }}/></label><small className="workflow-hint">JPG, PNG, WebP · {t('1 MB gacha','до 1 МБ')}</small>
+ {fileError&&<p role="alert" className="workflow-feedback">{fileError}</p>}
+ <button type="button" disabled={!file||!!pending} onClick={()=>perform('upload',async()=>{
+ if(!file||file.size>receiptLimit)return;
+ const image=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error(t('Rasm o‘qilmadi.','Изображение не читается.')));r.readAsDataURL(file)});
+ await send('receipt',{image});F(undefined);if(input.current)input.current.value='';
+ })}>{pending?t('Chek yuborilmoqda…','Отправляем чек…'):t('Chekni yuborish','Отправить чек')}</button>
+ </div>}
  </>}</section>
 }
 type Review={order_id:string,amount:number};
 export function ReviewQueue({rows,run,refresh}:{rows:Review[],run:Runner,refresh:()=>Promise<void>}){
- return <section><h2>{t('To‘lovlarni tekshirish','Проверка платежей')}</h2>{!rows.length&&<p>{t('Tekshiruvda chek yo‘q','Чеков на проверке нет')}</p>}{rows.map(r=><ReviewItem key={r.order_id} row={r} run={run} refresh={refresh}/>)}</section>
+ return <section className="payment-review"><h2>{t('To‘lovlarni tekshirish','Проверка платежей')}</h2>{!rows.length&&<p className="workflow-empty">{t('Tekshiruvda chek yo‘q','Чеков на проверке нет')}</p>}{rows.map(r=><ReviewItem key={r.order_id} row={r} run={run} refresh={refresh}/>)}</section>
 }
 function ReviewItem({row:r,run,refresh}:{row:Review,run:Runner,refresh:()=>Promise<void>}){
  const [ref,R]=useState(''),[amount,A]=useState(''),[checked,C]=useState(false),[reason,N]=useState(''),[image,I]=useState('');
- const submit=async(action:string,data:object)=>{await request('orders/'+r.order_id+'/payment/'+action,{...data,key:crypto.randomUUID()});await refresh()};
- return <article><strong>#{r.order_id.slice(0,8)} · {r.amount} UZS</strong>
- <p>{native?<button type="button" onClick={()=>run(async()=>{if(image){I('');return}const result=await request('staff/payments/'+r.order_id+'/receipt?view=inline');I('data:image/jpeg;base64,'+result.image)})}>{image?t('Chekni yopish','Закрыть чек'):t('Chekni ochish','Открыть чек')}</button>:<a href={'/api/v1/staff/payments/'+r.order_id+'/receipt'} target="_blank" rel="noreferrer">{t('Chekni ochish','Открыть чек')}</a>}</p>{image&&<img className="catalog-photo" src={image} alt={t('To‘lov cheki','Чек оплаты')}/>}
- <label>{t('Bankdagi tranzaksiya raqami','Номер операции в банке')}<input value={ref} onChange={e=>R(e.target.value)}/></label>
- <label>{t('Kelib tushgan summa','Поступившая сумма')}<input type="number" value={amount} onChange={e=>A(e.target.value)}/></label>
- <label><input type="checkbox" checked={checked} onChange={e=>C(e.target.checked)}/>{t('Hisobga tushgan pulni mustaqil tekshirdim','Я проверил зачисление денег на счёт')}</label>
- <button disabled={!checked||!ref.trim()||Number(amount)!==Number(r.amount)} onClick={()=>run(()=>submit('verify',{reference:ref,amount:Number(amount),funds_received:checked}))}>{t('To‘lovni tasdiqlash','Подтвердить оплату')}</button>
- <label>{t('Rad etish sababi','Причина отказа')}<input value={reason} onChange={e=>N(e.target.value)}/></label><button disabled={reason.trim().length<3} onClick={()=>run(()=>submit('reject',{reason}))}>{t('Chekni rad etish','Отклонить чек')}</button></article>
+ const {pending,perform}=useStaffAction(run),retry=useRetryKey();
+ const valid=checked&&ref.trim().length>=3&&Number(amount)===Number(r.amount);
+ const submit=async(action:string,data:object)=>{await request('orders/'+r.order_id+'/payment/'+action,{...data,key:retry.key(action,data)});await refresh();retry.complete()};
+ return <article className="payment-review-card" aria-busy={!!pending}>
+ <div className="payment-review-heading"><div><small>{t('BUYURTMA','ЗАКАЗ')}</small><strong>#{r.order_id.slice(0,8)}</strong></div><div><small>{t('KUTILGAN SUMMA','ОЖИДАЕМАЯ СУММА')}</small><strong>{sum(r.amount)}</strong></div></div>
+ <div className="payment-receipt">{native?<button className="workflow-secondary" type="button" disabled={!!pending} onClick={()=>perform('receipt',async()=>{if(image){I('');return}const result=await request('staff/payments/'+r.order_id+'/receipt?view=inline');I('data:image/jpeg;base64,'+result.image)})}>{pending==='receipt'?t('Chek ochilmoqda…','Открываем чек…'):image?t('Chekni yopish','Закрыть чек'):t('Chekni ochish','Открыть чек')}</button>:<a className="workflow-receipt-link" href={'/api/v1/staff/payments/'+r.order_id+'/receipt'} target="_blank" rel="noopener noreferrer">{t('Chekni ochish','Открыть чек')}</a>}</div>
+ {image&&<img className="catalog-photo" src={image} alt={t('To‘lov cheki','Чек оплаты')}/>}
+ <div className="payment-verify-fields">
+ <label>{t('Bankdagi tranzaksiya raqami','Номер операции в банке')}<input disabled={!!pending} maxLength={100} autoComplete="off" autoCapitalize="off" value={ref} onChange={e=>R(e.target.value)}/></label>
+ <label>{t('Kelib tushgan summa','Поступившая сумма')}<input disabled={!!pending} min={1} step={1} type="number" inputMode="numeric" value={amount} onChange={e=>A(e.target.value)}/></label>
+ </div>
+ <label className="workflow-check"><input type="checkbox" disabled={!!pending} checked={checked} onChange={e=>C(e.target.checked)}/><span>{t('Hisobga tushgan pulni mustaqil tekshirdim','Я проверил зачисление денег на счёт')}</span></label>
+ <button type="button" disabled={!!pending||!valid} onClick={()=>perform('verify',()=>submit('verify',{reference:ref.trim(),amount:Number(amount),funds_received:checked}))}>{pending==='verify'?t('To‘lov tasdiqlanmoqda…','Подтверждаем оплату…'):t('To‘lovni tasdiqlash','Подтвердить оплату')}</button>
+ <div className="payment-reject">
+ <label>{t('Rad etish sababi','Причина отказа')}<input disabled={!!pending} maxLength={240} value={reason} onChange={e=>N(e.target.value)}/></label>
+ <button type="button" className="workflow-danger" disabled={!!pending||reason.trim().length<3} onClick={()=>perform('reject',()=>submit('reject',{reason:reason.trim()}))}>{pending==='reject'?t('Chek rad etilmoqda…','Отклоняем чек…'):t('Chekni rad etish','Отклонить чек')}</button>
+ </div></article>
 }
 export function Employees({run}:{run:Runner}){
  const [rows,S]=useState<{id:string,username:string,role:string,active:boolean,telegram_id?:string|null}[]>([]);
  const [id,I]=useState(''),[notice,N]=useState(''),[opened,O]=useState(false);
+ const {pending,perform}=useStaffAction(run);
  const reload=async()=>S(await request('staff/employees'));
- useEffect(()=>{if(opened)run(reload)},[opened]);
- return <details className="staff-catalog" onToggle={e=>O(e.currentTarget.open)}><summary>{t('Xodimlar','Сотрудники')}</summary>
+ useEffect(()=>{if(opened)perform('load',reload)},[opened]);
+ return <details className="staff-catalog staff-employees" onToggle={e=>O(e.currentTarget.open)}><summary>{t('Xodimlar','Сотрудники')}</summary>
  <p>{t('Xodim botga /id yuborib raqamini oladi va sizga aytadi. Barcha xodimlar buyurtma ko‘rishi va mahsulot qo‘shishi mumkin.','Сотрудник отправляет боту /id и передаёт вам номер. Все сотрудники могут просматривать заказы и добавлять товары.')}</p>
- <form onSubmit={e=>{e.preventDefault();run(async()=>{if(!confirm(t('Shu Telegram hisobiga xodim ruxsati berilsinmi?','Разрешить этому аккаунту Telegram доступ сотрудника?')))return;await request('staff/employees',{telegram_id:id.trim(),confirm:true});I('');N(t('Xodim qo‘shildi. Endi botda /start bossin.','Сотрудник добавлен. Теперь пусть нажмёт /start в боте.'));await reload()})}}>
- <label>Telegram ID<input required inputMode="numeric" pattern="[1-9][0-9]{0,15}" value={id} onChange={e=>I(e.target.value)}/></label>
- <button>{t('Xodim qo‘shish','Добавить сотрудника')}</button></form>
- {notice&&<p role="status">{notice}</p>}
- {rows.map(e=><div className="staff-person" key={e.id}><span>{e.role==='owner'?t('Do‘kon egasi','Владелец'):(e.telegram_id||e.username)}{!e.active&&<small> · {t('Kirish yopiq','Доступ закрыт')}</small>}</span>
- {e.role!=='owner'&&e.active&&<button className="staff-secondary" onClick={()=>run(async()=>{if(confirm(t('Xodimning kirishi yopilsinmi?','Закрыть доступ сотруднику?'))){await request('staff/employees/'+e.id+'/revoke',{confirm:true});await reload()}})}>{t('Kirishni yopish','Закрыть доступ')}</button>}</div>)}</details>
+ <form aria-busy={!!pending} onSubmit={e=>{e.preventDefault();perform('add',async()=>{if(!confirm(t('Shu Telegram hisobiga xodim ruxsati berilsinmi?','Разрешить этому аккаунту Telegram доступ сотрудника?')))return;await request('staff/employees',{telegram_id:id.trim(),confirm:true});I('');N(t('Xodim qo‘shildi. Endi botda /start bossin.','Сотрудник добавлен. Теперь пусть нажмёт /start в боте.'));await reload()})}}>
+ <label>Telegram ID<input required autoComplete="off" disabled={!!pending} inputMode="numeric" pattern="[1-9][0-9]{0,15}" value={id} onChange={e=>I(e.target.value)}/></label>
+ <button disabled={!!pending}>{pending==='add'?t('Qo‘shilmoqda…','Добавляем…'):t('Xodim qo‘shish','Добавить сотрудника')}</button></form>
+ {notice&&<p role="status" className="workflow-feedback">{notice}</p>}
+ {pending==='load'&&!rows.length&&<p role="status">{t('Xodimlar yuklanmoqda…','Загружаем сотрудников…')}</p>}
+ {rows.map(e=><div className="staff-person" key={e.id}><div><strong>{e.role==='owner'?t('Do‘kon egasi','Владелец'):(e.telegram_id||e.username)}</strong><small className="staff-person-status">{e.active?t('Faol','Активен'):t('Kirish yopiq','Доступ закрыт')}</small></div>
+ {e.role!=='owner'&&e.active&&<button type="button" disabled={!!pending} className="staff-secondary" onClick={()=>perform('revoke:'+e.id,async()=>{if(confirm(t('Xodimning kirishi yopilsinmi?','Закрыть доступ сотруднику?'))){await request('staff/employees/'+e.id+'/revoke',{confirm:true});await reload()}})}>{pending==='revoke:'+e.id?t('Yopilmoqda…','Закрываем…'):t('Kirishni yopish','Закрыть доступ')}</button>}</div>)}</details>
 }

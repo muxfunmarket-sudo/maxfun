@@ -108,6 +108,8 @@ with sync_playwright() as pw:
     operator.get_by_text("Hydrolife gazsiz suv 10 L · Buyurtmaga ochiq",exact=True).wait_for()
     customer.reload()
     customer.get_by_placeholder("Mahsulot qidirish...").fill("Hydrolife gazsiz suv 10 L")
+    # Search focus without a real keyboard must not make the dock intercept a product tap.
+    assert customer.get_by_role("button",name="Savat · 0").is_visible()
     card.get_by_role("button",name="Savatga").click()
     customer.get_by_role("button",name="Savat · 1").wait_for()
     print("PASS category filtering and cart after confirming the offer in admin")

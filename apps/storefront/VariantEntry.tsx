@@ -15,18 +15,19 @@ export function VariantEntry({ru,value,index,update,remove,blocked,separate,busy
   catch{E(t('Rasm ochilmadi. JPG, PNG yoki WebP tanlang.','Не удалось открыть фото. Выберите JPG, PNG или WebP.'))}
   finally{P(false);busy(false);if(camera.current)camera.current.value='';if(file.current)file.current.value=''}
  }
- return <fieldset className="variant-entry">
+ return <fieldset className="variant-entry" aria-busy={processing}>
  <legend>{index+1}. {t('Variant','Вариант')}</legend>
- <label>{t('Variant nomi yoki hajmi','Название варианта или объём')}<input required disabled={blocked} maxLength={45} placeholder={t('Masalan, 0.5 L','Например, 0.5 л')} value={value.label} onChange={e=>update({label:e.target.value})}/></label>
- <label>{t('Variant narxi (so‘m)','Цена варианта (сум)')}<input type="number" inputMode="numeric" required min={1} max={100000000} disabled={blocked} value={value.price} onChange={e=>update({price:e.target.value})}/></label>
- <label>{t('Variant kodi (ixtiyoriy)','Код варианта (необязательно)')}<input disabled={blocked} maxLength={160} value={value.barcode} onChange={e=>update({barcode:e.target.value})}/></label>
- <button type="button" disabled={blocked} onClick={scan}>{showScanner?t('Skaner panelini yopish','Закрыть панель сканера'):t('Variant kodini skanerlash','Сканировать код варианта')}</button>
+ <div className="variant-fields"><label>{t('Variant nomi yoki hajmi','Название варианта или объём')}<input required disabled={blocked} maxLength={45} placeholder={t('Masalan, 0.5 L','Например, 0.5 л')} value={value.label} onChange={e=>update({label:e.target.value})}/></label>
+ <label>{t('Variant narxi (so‘m)','Цена варианта (сум)')}<input type="number" inputMode="numeric" step={1} required min={1} max={100000000} disabled={blocked} value={value.price} onChange={e=>update({price:e.target.value})}/></label></div>
+ <label>{t('Variant kodi (ixtiyoriy)','Код варианта (необязательно)')}<input disabled={blocked} maxLength={160} autoComplete="off" autoCapitalize="characters" spellCheck={false} value={value.barcode} onChange={e=>update({barcode:e.target.value})}/></label>
+ <button className="workflow-secondary" type="button" disabled={blocked} aria-expanded={showScanner} onClick={scan}>{showScanner?t('Skaner panelini yopish','Закрыть панель сканера'):t('Variant kodini skanerlash','Сканировать код варианта')}</button>
  {showScanner&&<ProductCodeScanner ru={ru} disabled={blocked} onCode={barcode=>{update({barcode});scan()}}/>}
- {separate&&<div>
- <button type="button" disabled={blocked||processing} onClick={()=>camera.current?.click()}>{t('Variantni rasmga olish','Сфотографировать вариант')}</button>
+ {separate&&<div className="studio-photo variant-photo">
+ <div className="studio-photo-controls"><button className="workflow-secondary" type="button" disabled={blocked||processing} onClick={()=>camera.current?.click()}>{t('Variantni rasmga olish','Сфотографировать вариант')}</button>
  <input ref={camera} hidden type="file" accept="image/*" capture="environment" aria-label={t('Variant kamera rasmi','Фото варианта с камеры')} onChange={e=>void choose(e.target.files?.[0])}/>
- <label>{t('Variant rasmi','Фото варианта')}<input ref={file} type="file" accept="image/jpeg,image/png,image/webp" disabled={blocked||processing} onChange={e=>void choose(e.target.files?.[0])}/></label>
- {value.photo&&<><img className="quick-product-preview" src={value.photo} alt={t('Variant rasmi','Фото варианта')}/><button type="button" disabled={blocked||processing} onClick={()=>update({photo:''})}>{t('Rasmni olib tashlash','Убрать фото')}</button></>}
+ <label>{t('Variant rasmi','Фото варианта')}<input ref={file} type="file" accept="image/jpeg,image/png,image/webp" disabled={blocked||processing} onChange={e=>void choose(e.target.files?.[0])}/></label></div>
+ {processing&&<p role="status" className="workflow-hint">{t('Rasm tayyorlanmoqda…','Готовим фото…')}</p>}
+ {value.photo&&<div className="studio-photo-preview"><img className="quick-product-preview" decoding="async" src={value.photo} alt={t('Variant rasmi','Фото варианта')}/><button type="button" disabled={blocked||processing} onClick={()=>update({photo:''})}>{t('Rasmni olib tashlash','Убрать фото')}</button></div>}
  {photoError&&<p role="alert">{photoError}</p>}
  </div>}
  {remove&&<button className="variant-entry-remove" type="button" disabled={blocked||processing} onClick={remove}>{t('Variantni olib tashlash','Удалить вариант')}</button>}

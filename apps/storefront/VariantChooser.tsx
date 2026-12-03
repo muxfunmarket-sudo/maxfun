@@ -10,10 +10,10 @@ export function VariantChooser({product,ru,money,photoUrl,placeholder,controls}:
  const selected=options.find(v=>v.id===choice);
  const range=options.filter(v=>v.available).map(v=>v.price);
  const lead=range.length?Math.min(...range):null;
- const hasPhoto=selected?selected.has_photo:product.has_photo;
+ const hasPhoto=selected?.has_photo||product.has_photo;
  const photo=selected?.has_photo?(selected.photo_id||selected.id):(product.photo_id||product.id);
  return <article className="variant-card">
-  {hasPhoto?<img className="catalog-photo" src={photoUrl(photo)} loading="lazy" decoding="async" alt={selected?name+' '+selected.label:name}/>:placeholder}
+  <div className="mf-product-media">{hasPhoto?<img className="catalog-photo" src={photoUrl(photo)} loading="lazy" decoding="async" alt={selected?name+' '+selected.label:name}/>:placeholder}</div>
   <small>{t(options.length+' xil variant',options.length+' варианта')}</small>
   <h2><button className="variant-title" type="button" aria-expanded={open} aria-controls={'variants-'+product.id} onClick={()=>O(!open)}>{name}</button></h2>
   {selected?<strong>{money(selected.price)}</strong>:lead===null?<p>{t('Vaqtincha yopiq','Временно недоступен')}</p>:<strong>{t(money(lead)+' dan','от '+money(lead))}</strong>}

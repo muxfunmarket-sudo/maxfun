@@ -73,3 +73,8 @@ button:not(:disabled):focus-visible,input:focus-visible,select:focus-visible{out
 .variant-check{display:flex;gap:8px;align-items:center}
 .variant-check input{width:20px;min-height:20px}
 .variant-card h2 .variant-title{width:100%;min-height:48px;padding:0;text-align:start;color:inherit;background:transparent;border-radius:6px;font:inherit}
+
+.staff-order-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:13px}
+.staff-order-actions button{min-height:48px;flex:1 1 130px}
+.staff-order-actions .staff-order-secondary{background:#fff5ef;color:#743624;border:1px solid #e8c5b5}
+.staff-order-actions .staff-order-primary{background:#ff7f32;color:#2d2019}

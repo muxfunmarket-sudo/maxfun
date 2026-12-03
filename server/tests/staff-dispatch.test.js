@@ -133,6 +133,23 @@ test('staff group and panel share atomic claim, with verified actors and no cust
  assert.equal(await optIn.notifyNewOrder(unclaimed),true);
  await setup(102);
  assert.equal(await optIn.notifyNewOrder(unclaimed),true);
+ const successful=new Set(),attempted=[];
+ const sendOriginal=bot.telegram.sendMessage;
+ let failOnce=true;
+ bot.telegram.sendMessage=async(to,...args)=>{
+  attempted.push(to);
+  if(to==='101'&&failOnce){failOnce=false;throw Error('synthetic timeout')}
+  return sendOriginal(to,...args);
+ };
+ try{
+  const ledger={alreadySent:async to=>successful.has(to),markSent:async to=>{successful.add(to)}};
+  await assert.rejects(optIn.notifyNewOrder(unclaimed,ledger));
+  assert.deepEqual([...successful].sort(),[String(chat.id),'102']);
+  await optIn.notifyNewOrder(unclaimed,ledger);
+  assert.deepEqual(attempted.filter(to=>to==='101'),['101','101']);
+  assert.equal(attempted.filter(to=>to==='102').length,1);
+  assert.equal(attempted.filter(to=>to===String(chat.id)).length,1);
+ }finally{bot.telegram.sendMessage=sendOriginal}
  await db.query('UPDATE employees SET active=false WHERE id=$1',[workers.operator]);
  await callback(101,chat,'staff-claim:'+unclaimed);
  assert.equal((await db.query('SELECT claimed_by FROM orders WHERE id=$1',[unclaimed])).rows[0].claimed_by,null);

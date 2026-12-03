@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {permit} from './staff.js';
 import {activeTelegramStaff,appointTelegramEmployee,revokeTelegramEmployee} from './staff-auth.js';
 import {sendStaffApk} from './staff-apk.js';
+import {retryableStaffAlert} from './staff-alert-outbox.js';
 
 const digest=token=>createHash('sha256').update(token).digest('hex');
 const eligible=role=>['owner','employee'].includes(role);
@@ -245,9 +246,14 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
   await ctx.answerCbQuery('Buyurtma sizga biriktirildi. Holatini Biznes panelidan boshqaring.');
   try{await ctx.editMessageReplyMarkup({inline_keyboard:[]})}catch{}
  });
- async function notifyNewOrder(id){
+ function sendStaffAlert(chat,text,extra,bounded){
+  if(bounded&&typeof bot.telegram.callApi==='function')
+   return bot.telegram.callApi('sendMessage',{chat_id:chat,text,...extra},{signal:AbortSignal.timeout(12000)});
+  return bot.telegram.sendMessage(chat,text,extra);
+ }
+ async function notifyNewOrder(id,ledger){
   if(!z.uuid().safeParse(id).success)return false;
-  let sent=false;
+  let sent=false,retry=false;
   try{
    const order=(await db.query("SELECT total FROM orders WHERE id=$1 AND status='new' AND claimed_by IS NULL",[id])).rows[0];
    if(!order)return false;
@@ -259,25 +265,35 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
     const results=await Promise.allSettled(staff.slice(i,i+5).map(async row=>{
      const to=String(row.telegram_id);
      // Recheck after fanout selection, so newly revoked staff are skipped.
+     if(ledger&&await ledger.alreadySent(to))return false;
      const who=await activeTelegramStaff(db,to);
      if(!eligible(who?.role))return false;
-     await bot.telegram.sendMessage(to,alert,{protect_content:true,reply_markup:{inline_keyboard:[[{text:'Buyurtmalar',callback_data:'staff:orders'}]]}});
+     await sendStaffAlert(to,alert,{protect_content:true,reply_markup:{inline_keyboard:[[{text:'Buyurtmalar',callback_data:'staff:orders'}]]}},ledger);
+     if(ledger)await ledger.markSent(to);
      return true;
     }));
     if(results.some(r=>r.status==='fulfilled'&&r.value))sent=true;
+    if(ledger&&results.some(r=>r.status==='rejected'&&retryableStaffAlert(r.reason)))retry=true;
    }
    const chatId=await currentGroup();
-   if(!chatId)return sent;
-   const chat=await bot.telegram.getChat(chatId);
-   if(String(chat.id)!==chatId||!allowedGroup(chat))return sent;
+   if(!chatId||ledger&&await ledger.alreadySent(chatId)){if(retry)throw Error('staff_sender_retry');return sent}
+   const chat=ledger&&typeof bot.telegram.callApi==='function'?
+    await bot.telegram.callApi('getChat',{chat_id:chatId},{signal:AbortSignal.timeout(12000)}):await bot.telegram.getChat(chatId);
+   if(String(chat.id)!==chatId||!allowedGroup(chat)||await currentGroup()!==chatId){if(retry)throw Error('staff_sender_retry');return sent}
    const {rows}=await db.query('SELECT name,quantity FROM order_items WHERE order_id=$1 ORDER BY product_id LIMIT 9',[id]);
    const lines=rows.slice(0,8).map(row=>`• ${safeItem(row.name)} × ${row.quantity}`);
    if(rows.length>8)lines.push('• Boshqa mahsulotlar Biznes panelida');
-   await bot.telegram.sendMessage(chatId,[title,...lines].join('\n'),{
+   await sendStaffAlert(chatId,[title,...lines].join('\n'),{
     protect_content:true,reply_markup:{inline_keyboard:[[{text:'Buyurtmani olish',callback_data:claimPrefix+id}]]}
-   });
+   },ledger);
+   if(ledger)await ledger.markSent(chatId);
+   if(retry)throw Error('staff_sender_retry');
    return true;
-  }catch{console.warn(JSON.stringify({event:'staff_order_notification_failed'}));return sent}
+  }catch(error){
+   if(ledger&&(retry||retryableStaffAlert(error)))throw error;
+   if(!ledger)console.warn(JSON.stringify({event:'staff_order_notification_failed'}));
+   return sent;
+  }
  }
  return {notifyNewOrder,handleStaffStart,welcomeButtons,sendWelcomeApk};
 }

@@ -3,21 +3,22 @@ import {z} from 'zod';
 import {deliveryQuote,saveDelivery,shippingSchema} from './delivery.js';
 import {clickEnabled} from './payments.js';
 
+const MAX_CLICK_AMOUNT=2_147_483_647; // payments.amount is PostgreSQL integer
 function fail(status,code){throw Object.assign(Error(code),{status,code})}
 const line=z.object({id:z.uuid(),quantity:z.number().int().min(1).max(999)}).strict();
-export const cartSchema=z.array(line).min(1).max(100).refine(xs=>new Set(xs.map(x=>x.id)).size===xs.length);
+export const cartSchema=z.array(line).min(1).max(100).refine(xs=>new Set(xs.map(x=>x.id.toLowerCase())).size===xs.length);
 export const orderSchema=z.object({
  key:z.uuid(),name:z.string().trim().min(1).max(100),phone:z.string().regex(/^\+998\d{9}$/),
  items:cartSchema,payment_method:z.enum(['cash','click']).optional(),shipping:shippingSchema.optional(),total:z.number().int().nonnegative()
 }).strict();
 
 async function goods(db,items,lock){
- const lines=[];
- for(const item of [...items].sort((a,b)=>a.id.localeCompare(b.id))){
-  const p=(await db.query('SELECT name_uz,price,sample,available FROM products WHERE id=$1 AND archived_at IS NULL'+(lock?' FOR UPDATE':''),[item.id])).rows[0];
-  if(!p||p.sample||!p.available)fail(409,'product_unavailable');
-  lines.push({...item,name:p.name_uz,price:p.price});
- }
+ const byId=new Map(items.map(item=>[item.id.toLowerCase(),item.quantity]));
+ const {rows}=await db.query(`SELECT id,name_uz,price,sample,available FROM products
+  WHERE id=ANY($1::uuid[]) AND archived_at IS NULL ORDER BY id${lock?' FOR SHARE':''}`,[[...byId.keys()]]);
+ if(rows.length!==items.length||rows.some(p=>p.sample||!p.available))fail(409,'product_unavailable');
+ const lines=rows.map(p=>({id:p.id,quantity:byId.get(p.id),name:p.name_uz,price:p.price}));
+ // Catalog price, cart size and per-line quantity caps keep the integer sum safely below MAX_SAFE_INTEGER.
  return {lines,total:lines.reduce((n,x)=>n+x.price*x.quantity,0)};
 }
 
@@ -45,11 +46,14 @@ export async function placeOrder(db,actor,input){
   const base=await goods(tx,data.items,true);
   const total=base.total+(shipping?.fee??0);
   if(total!==data.total)fail(409,'price_changed');
+  if(data.payment_method==='click'&&total>MAX_CLICK_AMOUNT)fail(400,'click_total_limit');
   const id=randomUUID();
   await tx.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status,payment_method,inventory_reserved,delivery_fee) VALUES ($1,$2,$3,$4,$5,$6,$7,'new',$8,false,$9)",[id,actor,data.key,fingerprint,data.name,data.phone,total,data.payment_method||'cash',shipping?.fee??0]);
   if(shipping)await saveDelivery(tx,id,data.shipping,shipping);
   if(data.payment_method==='click')await tx.query("INSERT INTO payments(order_id,status,amount) VALUES ($1,'awaiting_stock',$2)",[id,total]);
-  for(const item of base.lines)await tx.query('INSERT INTO order_items VALUES ($1,$2,$3,$4,$5)',[id,item.id,item.name,item.quantity,item.price]);
+  await tx.query(`INSERT INTO order_items(order_id,product_id,name,quantity,price)
+    SELECT $1,item.* FROM unnest($2::uuid[],$3::text[],$4::integer[],$5::integer[]) AS item`,
+   [id,base.lines.map(x=>x.id),base.lines.map(x=>x.name),base.lines.map(x=>x.quantity),base.lines.map(x=>x.price)]);
   await tx.query("INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,'new')",[id,actor]);
   return {id,total,status:'new',created:true};
  });

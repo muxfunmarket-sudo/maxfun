@@ -1,0 +1,60 @@
+/* Staff workflows are isolated from catalog and checkout styling. */
+.staff-workflow-icon{display:grid;place-items:center;width:48px;height:48px;margin-bottom:12px;border-radius:15px;background:#fee5d2;color:#6e3717}
+.staff-welcome.staff-workflow h2{margin:.32rem 0;font-size:clamp(21px,7vw,29px)}
+.staff-welcome.staff-workflow .staff-emergency{border-top:1px solid #f0e1d6;padding-top:13px}
+.staff-welcome.staff-workflow form{margin-top:10px}
+.staff-tabs.staff-workflow button{min-height:49px}
+.staff-tabs.staff-workflow svg{flex:none}
+.staff-tabs.staff-workflow span{overflow-wrap:anywhere}
+.workflow-intro{margin:0 0 12px}
+.workflow-intro h2{margin:.28rem 0;font-size:clamp(23px,7vw,30px)}
+.workflow-intro small,.payment-review-heading small{letter-spacing:.09em;color:#79503a;font-weight:750}
+.workflow-intro p,.workflow-hint{color:#634c3f;line-height:1.55}
+.workflow-intro p{margin:6px 0}
+.product-studio{min-width:0}
+.product-studio .workflow-form{padding:clamp(12px,4vw,22px);background:#fffdf9;border-color:#eadbcf;box-shadow:0 10px 25px #3c241015;border-radius:22px}
+.studio-fields,.variant-fields{display:grid;gap:0 12px;align-items:end}
+.product-studio label,.payment-review-card label{font-weight:650;line-height:1.4}
+.product-studio label>input,.product-studio label>select,.payment-review-card label>input:not([type=checkbox]){margin-top:5px}
+.product-studio input:not([type=checkbox]),.product-studio select,.payment-review-card input:not([type=checkbox]){min-width:0;max-width:100%;font-size:16px}
+.workflow-check{display:flex!important;align-items:center;gap:9px;min-height:44px;margin:10px 0;padding:8px;border:1px solid #eddccd;border-radius:11px;background:#fff6ec;cursor:pointer}
+.workflow-check input[type=checkbox]{flex:0 0 20px;margin:0!important;width:20px;height:20px;min-height:0}
+.studio-option{margin-left:8px}
+.studio-photo,.studio-scan{min-width:0;margin:13px 0;padding:11px;border:1px solid #eadbcf;border-radius:15px}
+.studio-photo legend{font-weight:700;padding:0 5px}
+.studio-photo-controls{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+.studio-photo-controls button{margin:0}
+.studio-photo-controls label{flex:1 1 156px;min-width:0;margin:0}
+.studio-photo-controls input[type=file]{padding:5px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.studio-photo-preview{display:flex;align-items:start;gap:8px;flex-wrap:wrap;margin-top:9px}
+.studio-photo-preview .quick-product-preview{width:min(118px,100%);margin:0}
+.studio-photo-preview button{margin:0;min-height:44px}
+.variant-entry .variant-photo{padding:10px 0 0;border:0;border-top:1px dashed #e2cbbb;border-radius:0}
+.studio-variants .variant-entry{margin:12px 0;background:#fffaf5}
+.studio-submit{width:100%;margin-top:14px}
+.workflow-secondary,.product-studio .workflow-secondary{background:#fff2e5;color:#512b16;border:1px solid #eed6bf}
+.workflow-feedback{margin:9px 0;padding:9px 11px;border-radius:10px;background:#f1f8eb;color:#294a25;font-weight:650}
+.workflow-feedback[role=alert]{background:#fff0ed;color:#8b211c}
+.payment-workflow{min-width:0;margin:.7rem 0}
+.payment-state{display:inline-flex;max-width:100%;padding:5px 9px;border-radius:9px;background:#fff0df;color:#613914;font-weight:700;font-size:14px;margin:0 0 8px}
+.payment-state[data-state=verified]{background:#e9f6e4;color:#2d592a}
+.payment-state[data-state=rejected]{background:#fde9e5;color:#8f241d}
+.payment-workspace{padding:10px;border:1px solid #e9d8cb;border-radius:12px;background:#fffcf8}
+.payment-workspace>button{margin-top:8px}
+.payment-warning{padding:7px;border-radius:8px;background:#ffefea;color:#882620}
+.payment-review{min-width:0}
+.payment-review-card{margin:10px 0;padding:clamp(10px,3vw,17px);border-color:#e7d6cb}
+.payment-review-heading{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid #eedfd4;padding-bottom:8px}
+.payment-review-heading small,.payment-review-heading strong{display:block}
+.payment-receipt{margin:9px 0}
+.workflow-receipt-link{display:inline-flex;align-items:center;min-height:44px;padding:7px 11px;background:#fff1e3;color:#603213;border-radius:11px;border:1px solid #ecd7c5;font-weight:650}
+.payment-verify-fields{display:grid;gap:0 11px}
+.payment-reject{margin-top:14px;padding-top:6px;border-top:1px dashed #e3ccba}
+.workflow-danger{background:#fff0ea;color:#8b271f;border:1px solid #f1d1c5}
+.workflow-empty{padding:12px;background:#fbf6f0;color:#654839;border-radius:12px}
+.staff-person-status{display:block;margin-top:2px;color:#6c5142}
+.staff-person>div{min-width:0;overflow-wrap:anywhere}
+:is(.product-studio,.payment-review,.payment-workflow,.staff-workflow,.staff-employees) :is(button,input,select,a,summary):focus-visible{outline:2px solid #9f4b16;outline-offset:3px}
+@media(min-width:520px){.studio-fields,.variant-fields,.payment-verify-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.business-shell :is(.product-studio,.payment-review,.staff-employees) :is(input,select,button,summary){scroll-margin-block:78px 24px}
+@media(prefers-reduced-motion:reduce){.staff-tabs.staff-workflow button,.studio-submit,.workflow-secondary,.workflow-danger{transition:none;animation:none}}
