@@ -25,10 +25,11 @@ export function mountTelegram(api,db,session){
  await session(res,false,id);res.json({ok:true});
  });
  const token=process.env.BOT_TOKEN,secret=process.env.TELEGRAM_WEBHOOK_SECRET,url=process.env.PUBLIC_BASE_URL;
+ const apkUrl=/^https:\/\/github\.com\/muxfunmarket-sudo\/maxfun\/releases\/download\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.apk$/.test(process.env.MAXFUN_APK_URL||'')?process.env.MAXFUN_APK_URL:null;
  let registeredBot=null;
  api.get('/telegram/status',(_req,res)=>{
  res.set('Cache-Control','no-store');
- res.json(registeredBot?{ready:true,bot:registeredBot}:{ready:false});
+ res.json(registeredBot?{ready:true,bot:registeredBot,...(apkUrl?{apk:apkUrl}:{})}:{ready:false});
  });
  if(!token||!secret||!url?.startsWith('https://'))return;
  const bot=new Telegraf(token);
@@ -37,8 +38,8 @@ export function mountTelegram(api,db,session){
  const choose=(ctx,uz,rus)=>ru(ctx)?rus:uz;
  const welcome=async ctx=>{
   const buttons=[[{text:choose(ctx,'Do‘konni ochish','Открыть магазин'),web_app:{url}}]];
-  if(/^https:\/\/github\.com\/muxfunmarket-sudo\/maxfun\/releases\/download\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.apk$/.test(process.env.MAXFUN_APK_URL||'')){
-    buttons.push([{text:choose(ctx,'Android APK’ni yuklash','Скачать APK для Android'),url:process.env.MAXFUN_APK_URL}]);
+  if(apkUrl){
+    buttons.push([{text:choose(ctx,'Android APK’ni yuklash','Скачать APK для Android'),url:apkUrl}]);
   }
   buttons.push([{text:choose(ctx,'Telefon raqamni tasdiqlash','Подтвердить номер телефона'),callback_data:'verify-phone'}]);
   return ctx.reply(choose(ctx,'MAXFUN · 24/7. Android ilovasiga kirish uchun uni ochib Telegram orqali ulaning.','MAXFUN · 24/7. Для входа откройте Android-приложение и подключитесь через Telegram.'),{reply_markup:{inline_keyboard:buttons}});
