@@ -9,7 +9,7 @@ export function CatalogImport({ru}:{ru:boolean}){
  }catch(e){M(String(e))}finally{B(false)}
  }
  return <details><summary>{ru?'Импорт новых товаров':'Yangi mahsulotlarni import qilish'}</summary>
- <p>CSV · sku,name_uz,name_ru,price,stock</p>
+ <p>CSV · sku,name_uz,name_ru,price</p>
  <input aria-label="CSV" type="file" accept=".csv,text/csv" disabled={busy} onChange={async e=>{N(0);C('');M('');const f=e.target.files?.[0];if(!f)return;if(f.size>500000){M(ru?'До 500 КБ':'500 KB gacha');return}C(await f.text())}}/>
  <button disabled={busy||!csv} onClick={()=>submit(count>0)}>{count?(ru?'Подтвердить · ':'Tasdiqlash · ')+count:ru?'Проверить CSV':'CSV tekshirish'}</button><p role="status">{message}</p></details>
 }

@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {request} from './native';
 const t=(a:string,b:string)=>localStorage.lang==='ru'?b:a;
-const labels:Record<string,string>={awaiting_stock:t('Qoldiq tekshirilmoqda','Проверяется наличие'),awaiting_receipt:t('Chek kutilmoqda','Ожидается чек'),review:t('To‘lov tekshirilmoqda','Проверяется платёж'),rejected:t('Chek rad etildi','Чек отклонён'),verified:t('To‘lov tasdiqlandi','Оплата подтверждена')};
+const labels:Record<string,string>={awaiting_stock:t('Tovarlar tekshirilmoqda','Проверяется наличие'),awaiting_receipt:t('Chek kutilmoqda','Ожидается чек'),review:t('To‘lov tekshirilmoqda','Проверяется платёж'),rejected:t('Chek rad etildi','Чек отклонён'),verified:t('To‘lov tasdiqlandi','Оплата подтверждена')};
 type Runner=(fn:()=>Promise<void>)=>void;
 type PayOrder={id:string,total:number,payment_status?:string,instructions?:string,rejection?:string,status:string};
 export function OrderPayment({order:o,staff,run,refresh}:{order:PayOrder,staff:boolean,run:Runner,refresh:()=>Promise<void>}){
@@ -9,7 +9,7 @@ export function OrderPayment({order:o,staff,run,refresh}:{order:PayOrder,staff:b
  if(!o.payment_status)return null;
  const send=async(action:string,data:object)=>{await request('orders/'+o.id+'/payment/'+action,{...data,key:crypto.randomUUID()});await refresh()};
  return <section><p>CLICK · {labels[o.payment_status]}</p>{o.status!=='cancelled'&&<>
- {staff&&o.payment_status==='awaiting_stock'&&<button onClick={()=>run(async()=>{if(confirm(t('Mahsulotlar va yakuniy summani tekshirdingizmi?','Наличие и итоговая сумма проверены?')))await send('confirm-stock',{amount:Number(o.total),confirmed:true})})}>{t('Qoldiq va summani tasdiqlash','Подтвердить наличие и сумму')}</button>}
+ {staff&&o.payment_status==='awaiting_stock'&&<button onClick={()=>run(async()=>{if(confirm(t('Mahsulotlar va yakuniy summani tekshirdingizmi?','Наличие и итоговая сумма проверены?')))await send('confirm-stock',{amount:Number(o.total),confirmed:true})})}>{t('Tovarlar va summani tasdiqlash','Подтвердить наличие и сумму')}</button>}
  {!staff&&o.instructions&&<><p>{o.instructions}</p>{o.rejection&&<p>{o.rejection}</p>}<label>{t('To‘lov cheki','Чек оплаты')}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>F(e.target.files?.[0])}/></label><button disabled={!file} onClick={()=>run(async()=>{
  if(!file||file.size>1048576)throw Error('1 MB');
  const image=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(file)});

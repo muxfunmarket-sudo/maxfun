@@ -1,5 +1,7 @@
 import {mountTelegram} from './telegram.js';
 import {mountAndroidLink} from './android-link.js';
+import {mountAppUpdate} from './app-update.js';
+import {mountSubstitutions,getOrderProposals,hasPendingSubstitution,supersedePendingSubstitutions} from './substitutions.js';
 import {mountCatalog,mountPublicProductPhotos,productCategory} from './catalog.js';
 import express from 'express';
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from 'node:crypto';
@@ -39,6 +41,7 @@ async function session(res,staff,telegramId=null,employeeId=null){
 }
 mountTelegram(api,db,session);
 mountAndroidLink(api,db);
+mountAppUpdate(api);
 api.post('/session',async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
 const attempts=new Map();
 setInterval(()=>{for(const [key,item] of attempts)if(item.until<Date.now())attempts.delete(key)},60000).unref();
@@ -51,7 +54,7 @@ api.get('/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
  const category=productCategory.optional().parse(req.query.category);
- res.json((await db.query("SELECT p.*, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2) AND ($4::text IS NULL OR category=$4) ORDER BY sample,sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset,category??null])).rows);
+ res.json((await db.query("SELECT p.id,p.sku,p.name_uz,p.name_ru,p.price,p.category,p.sample,p.available, CASE WHEN p.available AND NOT p.sample THEN 999 ELSE 0 END AS stock, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2) AND ($4::text IS NULL OR category=$4) ORDER BY sample,sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset,category??null])).rows);
 });
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
 api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});
@@ -61,13 +64,14 @@ api.use('/staff/orders',(req,res,next)=>{permit(req,'orders');next()});
 mountEmployees(api,db);
 mountPayments(api,db);
 mountCatalog(api,db);
+mountSubstitutions(api,db);
 const item=z.object({id:z.uuid(),quantity:z.number().int().min(1).max(999)});
 const cart=z.array(item).min(1).max(100).refine(xs=>new Set(xs.map(x=>x.id)).size===xs.length);
 async function quote(tx,items,lock=false){
  const lines=[];
  for(const item of [...items].sort((a,b)=>a.id.localeCompare(b.id))){
   const p=(await tx.query('SELECT * FROM products WHERE id=$1'+(lock?' FOR UPDATE':''),[item.id])).rows[0];
-  if(!p||p.sample||p.stock<item.quantity)fail(409,'stock_changed');
+  if(!p||p.sample||!p.available)fail(409,'product_unavailable');
   lines.push({...item,name:p.name_uz,price:p.price});
  }
  return {lines,total:lines.reduce((s,i)=>s+i.price*i.quantity,0)};
@@ -83,33 +87,38 @@ api.post('/orders',async(req,res)=>{
   if(data.payment_method==='click'&&!clickEnabled())fail(503,'click_unavailable');
   const {lines,total}=await quote(tx,data.items,true);if(total!==data.total)fail(409,'price_changed');
   const id=randomUUID();
-  await tx.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status,payment_method) VALUES ($1,$2,$3,$4,$5,$6,$7,'new',$8)",[id,req.actor,data.key,fingerprint,data.name,data.phone,total,data.payment_method||'cash']);
+  await tx.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status,payment_method,inventory_reserved) VALUES ($1,$2,$3,$4,$5,$6,$7,'new',$8,false)",[id,req.actor,data.key,fingerprint,data.name,data.phone,total,data.payment_method||'cash']);
   if(data.payment_method==='click')await tx.query("INSERT INTO payments(order_id,status,amount) VALUES ($1,'awaiting_stock',$2)",[id,total]);
   for(const line of lines){
    await tx.query('INSERT INTO order_items VALUES ($1,$2,$3,$4,$5)',[id,line.id,line.name,line.quantity,line.price]);
-   await tx.query('UPDATE products SET stock=stock-$2 WHERE id=$1',[line.id,line.quantity]);
   }
   await tx.query("INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,'new')",[id,req.actor]);
   return {id,total,status:'new'};
  });res.json(order);
 });
-api.get('/orders',async(req,res)=>res.json((await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,p.status AS payment_status,p.rejection, CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id])).rows));
-api.get('/staff/orders',async(req,res)=>res.json((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,o.payment_method,(SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
- (SELECT json_agg(json_build_object('name',i.name,'quantity',i.quantity)) FROM order_items i WHERE i.order_id=o.id) AS items
- FROM orders o ORDER BY o.created DESC LIMIT 100`)).rows));
+async function withProposals(rows){
+ const proposals=await getOrderProposals(db,rows.map(o=>o.id));
+ return rows.map(o=>({...o,proposal:proposals.get(o.id)??null}));
+}
+api.get('/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,p.status AS payment_status,p.rejection, CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id])).rows)));
+api.get('/staff/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,o.payment_method,(SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
+ (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'quantity',i.quantity)) FROM order_items i WHERE i.order_id=o.id) AS items
+ FROM orders o ORDER BY o.created DESC LIMIT 100`)).rows)));
 api.post('/staff/orders/:id/status',async(req,res)=>{
  const id=z.uuid().parse(req.params.id);
  const status=z.enum(['accepted','ready','collected','cancelled']).parse(req.body.status);
  const allowed={accepted:['new'],ready:['accepted'],collected:['ready'],cancelled:['new','accepted','ready']};
  await db.transaction(async tx=>{
- const old=(await tx.query('SELECT status,payment_method FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
+ const old=(await tx.query('SELECT status,payment_method,inventory_reserved FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
  if(!old||!allowed[status].includes(old.status))fail(409,'transition');
+ if(status!=='cancelled'&&await hasPendingSubstitution(tx,id))fail(409,'substitution_pending');
+ if(status==='cancelled')await supersedePendingSubstitutions(tx,id);
  if(old.payment_method==='click'){
  const payment=(await tx.query('SELECT status FROM payments WHERE order_id=$1',[id])).rows[0];
  if(status==='accepted'||status!=='cancelled'&&payment.status!=='verified'||status==='cancelled'&&['review','verified','awaiting_receipt','rejected'].includes(payment.status))fail(409,'payment_state');
  }
  await tx.query('UPDATE orders SET status=$2 WHERE id=$1',[id,status]);
- if(status==='cancelled')await tx.query('UPDATE products p SET stock=p.stock+i.quantity FROM order_items i WHERE i.order_id=$1 AND i.product_id=p.id',[id]);
+ if(status==='cancelled'&&old.inventory_reserved)await tx.query('UPDATE products p SET stock=p.stock+i.quantity FROM order_items i WHERE i.order_id=$1 AND i.product_id=p.id',[id]);
  await tx.query('INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,$3)',[id,req.actor,status]);
  });res.json({id,status});
 });

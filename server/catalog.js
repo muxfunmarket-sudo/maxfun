@@ -8,18 +8,18 @@ const row=z.object({sku:safe,name_uz:safe,name_ru:safe,price:number.pipe(z.numbe
 export function parseCatalog(text){
  const table=parse(text,{bom:true,skip_empty_lines:true,columns:false,max_record_size:2048});
  const [header,...rows]=table;
- if(!header||header.join(',')!=='sku,name_uz,name_ru,price,stock'||!rows.length||rows.length>3000)throw Error('header_or_size');
+ if(!header||!['sku,name_uz,name_ru,price','sku,name_uz,name_ru,price,stock'].includes(header.join(','))||!rows.length||rows.length>3000)throw Error('header_or_size');
  const seen=new Set();
  return rows.map((values,index)=>{
- const item=row.safeParse(Object.fromEntries(header.map((name,i)=>[name,values[i]])));
- if(values.length!==5||!item.success||seen.has(item.data.sku))throw Error('invalid_row_'+(index+2));
+ const item=row.safeParse(Object.fromEntries(header.map((name,i)=>[name,values[i]]).concat(header.length===4?[['stock','0']]:[])));
+ if(values.length!==header.length||!item.success||seen.has(item.data.sku))throw Error('invalid_row_'+(index+2));
  seen.add(item.data.sku);return {id:randomUUID(),...item.data};
  });
 }
-export const productCategory=z.enum(['water','soft-drinks','meat','oils','chocolate','other']);
+export const productCategory=z.enum(['water','soft-drinks','meat','oils','chocolate','other','juices','dairy','bakery','pantry','snacks','tea','household','fresh']);
 const quickProduct=z.object({
  name:safe,price:z.number().int().min(1).max(100000000),category:productCategory.default('other'),
- stock:z.number().int().min(0).max(999999).default(0),
+ available:z.boolean().default(true),
  image:z.string().min(4).max(400000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional(),
 }).strict();
 async function compressProductPhoto(encoded){
@@ -48,14 +48,14 @@ export function mountCatalog(api,db){
  api.get('/staff/catalog/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
- res.json((await db.query(`SELECT id,name_uz,name_ru,price,stock,category,sample,sku FROM products
+ res.json((await db.query(`SELECT id,name_uz,name_ru,price,available,category,sample,sku FROM products
  WHERE name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku ILIKE $1 ORDER BY sample,sku LIMIT 24 OFFSET $2`,['%'+q+'%',offset])).rows);
  });
  api.post('/staff/catalog/products/:id/update',async(req,res)=>{
  const id=z.uuid().parse(req.params.id);
  const v=z.object({
- price:z.number().int().min(1).max(100000000),stock:z.number().int().min(0).max(999999),
- expected_stock:z.number().int().min(0),category:productCategory,activate:z.boolean().optional(),
+ price:z.number().int().min(1).max(100000000),available:z.boolean(),
+ expected_price:z.number().int().min(1),expected_available:z.boolean(),category:productCategory,activate:z.boolean().optional(),
  image:z.string().min(4).max(400000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional()
  }).strict().parse(req.body);
  let jpeg;
@@ -63,14 +63,14 @@ export function mountCatalog(api,db){
  try{jpeg=await compressProductPhoto(v.image)}catch{return res.status(400).json({error:'invalid_photo'})}
  }
  const result=await db.transaction(async tx=>{
- const before=(await tx.query('SELECT stock,sample FROM products WHERE id=$1 FOR UPDATE',[id])).rows[0];
+ const before=(await tx.query('SELECT price,available,sample FROM products WHERE id=$1 FOR UPDATE',[id])).rows[0];
  if(!before)return {code:404,error:'unknown_product'};
- if(before.stock!==v.expected_stock)return {code:409,error:'stock_changed'};
- if(before.sample&&v.stock>0&&!v.activate)return {code:400,error:'confirm_stock'};
- const sample=before.sample&&!(v.activate&&v.stock>0);
- await tx.query('UPDATE products SET price=$2,stock=$3,category=$4,sample=$5 WHERE id=$1',[id,v.price,v.stock,v.category,sample]);
+ if(before.price!==v.expected_price||before.available!==v.expected_available)return {code:409,error:'catalog_changed'};
+ if(before.sample&&v.available&&!v.activate)return {code:400,error:'confirm_offer'};
+ const sample=before.sample&&!(v.activate&&v.available);
+ await tx.query('UPDATE products SET price=$2,available=$3,category=$4,sample=$5 WHERE id=$1',[id,v.price,v.available,v.category,sample]);
  if(jpeg)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2) ON CONFLICT(product_id) DO UPDATE SET jpeg_base64=EXCLUDED.jpeg_base64',[id,jpeg]);
- return {code:200,product:{id,price:v.price,stock:v.stock,category:v.category,sample}};
+ return {code:200,product:{id,price:v.price,available:v.available,category:v.category,sample}};
  });
  res.status(result.code).json(result.product??{error:result.error});
  });
@@ -82,10 +82,10 @@ export function mountCatalog(api,db){
  }
  const id=randomUUID(),sku='MF-'+id;
  await db.transaction(async tx=>{
- await tx.query('INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category) VALUES ($1,$2,$3,$3,$4,$5,$6)',[id,sku,product.name,product.price,product.stock,product.category]);
+ await tx.query('INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available) VALUES ($1,$2,$3,$3,$4,0,$5,$6)',[id,sku,product.name,product.price,product.category,product.available]);
  if(photo)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2)',[id,photo]);
  });
- res.status(201).json({id,sku,stock:product.stock});
+ res.status(201).json({id,sku,available:product.available});
  });
  api.post('/staff/catalog/import',async(req,res)=>{
  const {csv,confirm}=z.object({csv:z.string().max(500000),confirm:z.boolean()}).strict().parse(req.body);
@@ -93,7 +93,7 @@ export function mountCatalog(api,db){
  if(confirm){
  try{await db.transaction(async tx=>{
  for(let i=0;i<products.length;i+=100)await tx.query(`INSERT INTO products(id,sku,name_uz,name_ru,price,stock)
- SELECT id,sku,name_uz,name_ru,price,stock FROM jsonb_to_recordset($1::jsonb) AS r(id uuid,sku text,name_uz text,name_ru text,price integer,stock integer)`,[JSON.stringify(products.slice(i,i+100))]);
+ SELECT id,sku,name_uz,name_ru,price,0 FROM jsonb_to_recordset($1::jsonb) AS r(id uuid,sku text,name_uz text,name_ru text,price integer,stock integer)`,[JSON.stringify(products.slice(i,i+100))]);
  })}catch(e){if(e.code==='23505')return res.status(409).json({error:'duplicate_sku'});throw e}
  }
  res.json({count:products.length,confirmed:confirm});

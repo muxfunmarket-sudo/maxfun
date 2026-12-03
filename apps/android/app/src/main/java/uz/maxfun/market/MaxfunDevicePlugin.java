@@ -3,6 +3,10 @@ package uz.maxfun.market;
 import android.Manifest;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import java.security.MessageDigest;
 import android.net.Uri;
 import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
@@ -82,6 +86,36 @@ public class MaxfunDevicePlugin extends Plugin {
         }
         try { getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(raw))); call.resolve(); }
         catch (Exception ignored) { call.reject("telegram_not_available"); }
+    }
+    @PluginMethod public void openApkUpdate(PluginCall call) {
+        String raw = call.getString("url");
+        if (raw == null || !raw.matches("https://github\\.com/muxfunmarket-sudo/maxfun/releases/download/maxfun-android-preview-[a-f0-9]{9}/MAXFUN-v[0-9]+\\.[0-9]+\\.[0-9]+\\.apk")) {
+            call.reject("invalid_update_url"); return;
+        }
+        try { getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(raw))); call.resolve(); }
+        catch (Exception ignored) { call.reject("update_browser_unavailable"); }
+    }
+    @SuppressWarnings("deprecation")
+    @PluginMethod public void getSignerFingerprint(PluginCall call) {
+        JSObject result = new JSObject();
+        try {
+            PackageManager manager = getContext().getPackageManager();
+            String app = getContext().getPackageName();
+            Signature[] signers;
+            if (Build.VERSION.SDK_INT >= 28) {
+                PackageInfo info = manager.getPackageInfo(app, PackageManager.GET_SIGNING_CERTIFICATES);
+                signers = info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners();
+            } else {
+                signers = manager.getPackageInfo(app, PackageManager.GET_SIGNATURES).signatures;
+            }
+            if (signers != null && signers.length == 1) {
+                byte[] digest = MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray());
+                StringBuilder hex = new StringBuilder();
+                for (byte b : digest) hex.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+                result.put("sha256", hex.toString());
+            }
+        } catch (Exception ignored) { }
+        call.resolve(result);
     }
     @PluginMethod public void requestOptional(PluginCall call) {
         String kind = call.getString("kind", "");

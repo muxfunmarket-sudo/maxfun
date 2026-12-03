@@ -43,11 +43,19 @@ jobs:
       - run: npx --no-install cap sync android
       - run: bash ./gradlew --no-daemon assembleDebug
         working-directory: apps/android
-      - run: cp apps/android/app/build/outputs/apk/debug/app-debug.apk MAXFUN-v1.0.2.apk
+      - name: Verify APK and record its certificate
+        run: |
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk MAXFUN-v1.0.3.apk
+          certificate="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs MAXFUN-v1.0.3.apk)"
+          digest="$(printf '%s\n' "$certificate" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s\n' "$digest" > MAXFUN-v1.0.3-cert.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: MAXFUN-debug
-          path: MAXFUN-v1.0.2.apk
+          path: |
+            MAXFUN-v1.0.3.apk
+            MAXFUN-v1.0.3-cert.sha256
   publish-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/apk/maxfun-preview' && github.repository == 'muxfunmarket-sudo/maxfun'
     needs: apk
@@ -66,8 +74,9 @@ jobs:
         run: |
           tag="maxfun-android-preview-${GITHUB_SHA:0:9}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release download "$tag" --pattern MAXFUN-v1.0.2.apk --dir verified
-            test -s verified/MAXFUN-v1.0.2.apk
+            gh release download "$tag" --pattern "MAXFUN-v1.0.3*" --dir verified
+            test -s verified/MAXFUN-v1.0.3.apk
+            grep -Eq '^[a-f0-9]{64}$' verified/MAXFUN-v1.0.3-cert.sha256
           else
-            gh release create "$tag" release/MAXFUN-v1.0.2.apk --target "$GITHUB_SHA" --prerelease --title "MAXFUN Android 1.0.2 · Staging preview" --notes "Android debug preview for installation testing. Connects to MAXFUN staging, not production."
+            gh release create "$tag" release/MAXFUN-v1.0.3.apk release/MAXFUN-v1.0.3-cert.sha256 --target "$GITHUB_SHA" --prerelease --title "MAXFUN Android 1.0.3 · Staging preview" --notes "Android debug preview for installation testing. Connects to MAXFUN staging, not production."
           fi

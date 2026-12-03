@@ -8,6 +8,8 @@ export const device=registerPlugin<{
  saveSession(options:{token:string}):Promise<void>;
  clearSession():Promise<void>;
  openTelegram(options:{url:string}):Promise<void>;
+ openApkUpdate(options:{url:string}):Promise<void>;
+ getSignerFingerprint():Promise<{sha256?:string}>;
  requestOptional(options:{kind:'notifications'|'location'}):Promise<{state:string}>;
 }>('MaxfunDevice');
 let nativeToken:string|undefined;

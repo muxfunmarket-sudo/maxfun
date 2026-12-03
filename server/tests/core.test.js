@@ -9,7 +9,7 @@ import {openDatabase} from '../db.js';
 import {bindAndroidLink,approveAndroidLink,ownPhone} from '../android-link.js';
 import sharp from 'sharp';
 
-test('persisted cash pickup orders, atomic stock, authorization and staff transitions',async t=>{
+test('persisted cash pickup requests, authorization and staff transitions',async t=>{
  await mkdir('.runtime',{recursive:true});
  const dir=await mkdtemp('.runtime/test-');
  process.env.MAXFUN_TEST_DB=dir;assert.ok(!process.env.DATABASE_URL,'Use an isolated test database');
@@ -37,44 +37,45 @@ test('persisted cash pickup orders, atomic stock, authorization and staff transi
  assert.equal((await (await req('checkout/quote',{items},a)).json()).total,2500);
  assert.equal((await req('orders',{...payload,total:1},a)).status,409);
  const results=await Promise.all([req('orders',payload,a),req('orders',{...payload,key:randomUUID()},b)]);
- assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
- const win=results[0].ok?a:b,lose=win===a?b:a;
- const order=await results.find(r=>r.ok).json();
- if(win===a)assert.equal((await (await req('orders',payload,a)).json()).id,order.id);
- assert.equal((await (await req('orders',undefined,lose)).json()).length,0);
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,200]);
+ const outsider=await session();
+ const win=a;
+ const order=await results[0].json();
+ assert.equal((await (await req('orders',payload,a)).json()).id,order.id);
+ assert.equal((await (await req('orders',undefined,outsider)).json()).length,0);
  const transition=status=>req('staff/orders/'+order.id+'/status',{status},staff);
  assert.equal((await transition('collected')).status,409);
  assert.deepEqual((await Promise.all([transition('accepted'),transition('accepted')])).map(r=>r.status).sort(),[200,409]);
  await stop();await start();
  assert.equal((await (await req('orders',undefined,win)).json())[0].status,'accepted');
  assert.equal((await transition('cancelled')).status,200);
- assert.equal((await (await req('products?q=QA')).json())[0].stock,1);
+ assert.equal((await (await req('products?q=QA')).json())[0].available,true);
  await t.test('staff can create a single photographed product without CSV',async()=>{
  const image=(await sharp({create:{width:12,height:12,channels:3,background:'#fd7e14'}}).png().toBuffer()).toString('base64');
- const path='staff/catalog/products',data={name:'Yangi sinov mahsuloti',price:7500,stock:3,image};
+ const path='staff/catalog/products',data={name:'Yangi sinov mahsuloti',price:7500,image};
  assert.equal((await req(path,data,a)).status,403);
  assert.equal((await req(path,{...data,image:Buffer.from('not a photograph').toString('base64')},staff)).status,400);
  const response=await req(path,data,staff);
  assert.equal(response.status,201);
  const product=await response.json();
  assert.match(product.sku,/^MF-/);
- const hiddenStock=await (await req(path,{name:'Qoldiqsiz sinov',price:2000},staff)).json();
- assert.equal(hiddenStock.stock,0);
+ const hiddenStock=await (await req(path,{name:'Vaqtincha yopiq sinov',price:2000,available:false},staff)).json();
+ assert.equal(hiddenStock.available,false);
  const catalog=await (await req('products?q='+encodeURIComponent(data.name))).json();
- assert.equal(catalog[0].price,7500);assert.equal(catalog[0].stock,3);assert.equal(catalog[0].has_photo,true);
+ assert.equal(catalog[0].price,7500);assert.equal(catalog[0].available,true);assert.equal(catalog[0].has_photo,true);
  assert.ok(!Object.hasOwn(catalog[0],'jpeg_base64'));
  const photo=await req('products/'+product.id+'/photo');
  assert.equal(photo.status,200);
  assert.equal(photo.headers.get('content-type'),'image/jpeg');
  assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).format,'jpeg');
  });
- await t.test('categories isolate samples and an operator cannot accidentally sell unconfirmed stock',async()=>{
+ await t.test('categories isolate samples until an authorized operator explicitly opens orders',async()=>{
  const rows=await (await req('products?category=water')).json();
- assert.equal(rows.length,11);
- assert.ok(rows.every(p=>p.category==='water'&&p.sample&&p.stock===0));
+ assert.equal(rows.length,17);
+ assert.ok(rows.every(p=>p.category==='water'&&p.sample&&!p.available));
  const p=rows[0], item={id:p.id,quantity:1},path='staff/catalog/products/'+p.id+'/update';
  assert.equal((await req('checkout/quote',{items:[item]},a)).status,409);
- const v={price:5000,stock:4,expected_stock:0,category:'water'};
+ const v={price:5000,available:true,expected_price:p.price,expected_available:false,category:'water'};
  assert.equal((await req(path,{...v,activate:true},a)).status,403);
  assert.equal((await req(path,v,staff)).status,400);
  const active=await req(path,{...v,activate:true},staff);
