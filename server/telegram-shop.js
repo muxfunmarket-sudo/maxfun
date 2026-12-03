@@ -34,7 +34,7 @@ async function save(tx,id,d,update){
  [id,d.request_key,d.actor,d.revision,d.phase,JSON.stringify(d.items),markup(d.shipping),markup(d.quote),d.placed_order,update]);
 }
 async function find(tx,q,c){
- const select='SELECT id,name_uz,name_ru,price FROM products WHERE available=true AND sample=false';
+ const select='SELECT id,name_uz,name_ru,price FROM products WHERE available=true AND sample=false AND archived_at IS NULL';
  if(c)return (await tx.query(select+' AND category=$1 ORDER BY sku LIMIT 8',[c])).rows;
  const words=tidy(q,70).toLowerCase().replace(/[’‘ʻʼ`]/g,"'").split(/\s/).filter(Boolean).slice(0,5);
  const translated=words.map(w=>'%'+w.replace(/[!%_]/g,'!$&')+'%');
@@ -45,7 +45,7 @@ async function find(tx,q,c){
 }
 async function cart(tx,c,d){
  const rows=[[btn(c,d,'search','Mahsulot qidirish','Поиск товара'),btn(c,d,'categories','Toifalar','Категории')]];
- const ps=new Map((d.items.length?(await tx.query('SELECT id,name_uz,name_ru,price,available,sample FROM products WHERE id=ANY($1::uuid[])',[d.items.map(p=>p.id)])).rows:[]).map(p=>[p.id,p]));
+ const ps=new Map((d.items.length?(await tx.query('SELECT id,name_uz,name_ru,price,available,sample FROM products WHERE id=ANY($1::uuid[]) AND archived_at IS NULL',[d.items.map(p=>p.id)])).rows:[]).map(p=>[p.id,p]));
  const list=[say(c,'🛒 MAXFUN · Savat','🛒 MAXFUN · Корзина')];
  let subtotal=0,invalid=false;
  for(const {id,quantity} of d.items){
@@ -145,7 +145,7 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
     if(d.phase!=='review'||!d.quote)return {};
     const phone=await phoneOf(tx,id);
     if(!phone){revise(d,'phone');return {reply:phonePrompt(c)};}
-    await tx.query('SELECT id FROM products WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',[d.items.map(i=>i.id)]);
+    await tx.query('SELECT id FROM products WHERE id=ANY($1::uuid[]) AND archived_at IS NULL ORDER BY id FOR UPDATE',[d.items.map(i=>i.id)]);
     if(d.shipping.mode==='delivery')await tx.query('SELECT singleton FROM delivery_settings WHERE singleton FOR SHARE');
     let current;
     try{current=await calculate(tx,d.items,d.shipping);}
@@ -179,7 +179,7 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
     const item=d.items.find(i=>i.id===key);
     if(op==='remove'&&item){item.quantity--;if(!item.quantity)d.items=d.items.filter(i=>i.id!==key);}
     if(op==='add'){
-     const valid=(await tx.query('SELECT 1 FROM products WHERE id=$1 AND available=true AND sample=false',[key])).rows.length;
+     const valid=(await tx.query('SELECT 1 FROM products WHERE id=$1 AND available=true AND sample=false AND archived_at IS NULL',[key])).rows.length;
      if(valid&&item&&item.quantity<MAX_QUANTITY)item.quantity++;
      if(valid&&!item&&d.items.length<MAX_LINES)d.items.push({id:key,quantity:1});
     }

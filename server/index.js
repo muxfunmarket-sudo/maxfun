@@ -60,7 +60,7 @@ api.get('/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
  const category=productCategory.optional().parse(req.query.category);
- res.json((await db.query("SELECT p.id,p.sku,p.name_uz,p.name_ru,p.price,p.category,p.sample,p.available, CASE WHEN p.available AND NOT p.sample THEN 999 ELSE 0 END AS stock, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2) AND ($4::text IS NULL OR category=$4) ORDER BY sample,sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset,category??null])).rows);
+ res.json((await db.query("SELECT p.id,p.sku,p.name_uz,p.name_ru,p.price,p.category,p.sample,p.available, CASE WHEN p.available AND NOT p.sample THEN 999 ELSE 0 END AS stock, EXISTS (SELECT 1 FROM product_photos WHERE product_id=p.id) AS has_photo FROM products p WHERE p.archived_at IS NULL AND (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2) AND ($4::text IS NULL OR category=$4) ORDER BY sample,sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset,category??null])).rows);
 });
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
 api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});

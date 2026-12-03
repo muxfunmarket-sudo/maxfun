@@ -51,7 +51,7 @@ export function mountSubstitutions(api,db){
    const original=lines.find(p=>p.product_id===originalId);
    if(!original)return failure(404,'original_line_not_found');
    if(lines.some(p=>p.product_id===replacementId))return failure(409,'replacement_already_in_order');
-   const replacement=(await tx.query('SELECT id,name_uz,price,sample,available FROM products WHERE id=$1 FOR UPDATE',[replacementId])).rows[0];
+   const replacement=(await tx.query('SELECT id,name_uz,price,sample,available FROM products WHERE id=$1 AND archived_at IS NULL FOR UPDATE',[replacementId])).rows[0];
    if(!replacement?.available||replacement.sample)return failure(409,'replacement_unavailable');
    const oldTotal=await currentTotal(tx,orderId)+BigInt(order.delivery_fee);
    if(oldTotal!==BigInt(order.total))return failure(409,'order_total_changed');
@@ -84,7 +84,7 @@ export function mountSubstitutions(api,db){
    if(decision==='accept'){
     const lines=(await tx.query('SELECT product_id,name,quantity,price FROM order_items WHERE order_id=$1 AND product_id IN ($2,$3)',[orderId,proposal.original_product_id,proposal.replacement_product_id])).rows;
     const original=lines.find(p=>p.product_id===proposal.original_product_id);
-    const replacement=(await tx.query('SELECT name_uz,price,sample,available FROM products WHERE id=$1 FOR UPDATE',[proposal.replacement_product_id])).rows[0];
+    const replacement=(await tx.query('SELECT name_uz,price,sample,available FROM products WHERE id=$1 AND archived_at IS NULL FOR UPDATE',[proposal.replacement_product_id])).rows[0];
     const actualTotal=await currentTotal(tx,orderId)+BigInt(order.delivery_fee);
     if(!original||original.name!==proposal.original_name||original.quantity!==proposal.quantity||original.price!==proposal.original_price||
        lines.some(p=>p.product_id===proposal.replacement_product_id)||!replacement?.available||replacement.sample||

@@ -7,7 +7,7 @@ import {mountTelegramShop} from '../telegram-shop.js';
 test('Telegram chat verifies own phone, hides sample items, and confirms the latest total exactly once',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','006_catalog_sections.sql','007_on_request_catalog.sql','010_delivery.sql','011_telegram_shop.sql']){
+ for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','006_catalog_sections.sql','007_on_request_catalog.sql','010_delivery.sql','011_telegram_shop.sql','015_catalog_archive.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+f,import.meta.url),'utf8'));
  }
  await db.exec(`INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available,sample) VALUES

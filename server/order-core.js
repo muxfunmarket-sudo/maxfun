@@ -14,7 +14,7 @@ export const orderSchema=z.object({
 async function goods(db,items,lock){
  const lines=[];
  for(const item of [...items].sort((a,b)=>a.id.localeCompare(b.id))){
-  const p=(await db.query('SELECT name_uz,price,sample,available FROM products WHERE id=$1'+(lock?' FOR UPDATE':''),[item.id])).rows[0];
+  const p=(await db.query('SELECT name_uz,price,sample,available FROM products WHERE id=$1 AND archived_at IS NULL'+(lock?' FOR UPDATE':''),[item.id])).rows[0];
   if(!p||p.sample||!p.available)fail(409,'product_unavailable');
   lines.push({...item,name:p.name_uz,price:p.price});
  }

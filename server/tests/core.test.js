@@ -16,13 +16,17 @@ test('persisted cash pickup requests, authorization and staff transitions',async
  if(process.env.MAXFUN_QA_PG_PASSWORD){
   process.env.DATABASE_URL='postgresql://postgres:'+encodeURIComponent(process.env.MAXFUN_QA_PG_PASSWORD)+'@127.0.0.1:43871/postgres';
  }
- const id=randomUUID();
+ const id=randomUUID(),sampleId=randomUUID();
  const db=await openDatabase();
  await db.query("INSERT INTO products SELECT md5(i::text)::uuid,'SKU'||i,'Sinov '||i,'Тест '||i,1000,5 FROM generate_series(1,3000) i");
- await db.query("INSERT INTO products VALUES ($1,'QA','Sinov non','Тест хлеб',2500,1)",[id]);await db.close();
- const key=randomBytes(32).toString('hex');let server,url;
+ await db.query("INSERT INTO products VALUES ($1,'QA','Sinov non','Тест хлеб',2500,1)",[id]);
+ const archived=(await db.query("SELECT id,sku FROM products WHERE archive_generation='manual-catalog-20261203-v1' ORDER BY sku LIMIT 1")).rows[0];
+ assert.ok(archived);
+ await db.query("INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,sample,available) VALUES ($1,'QA-SAMPLE','Sinov suvi','Тестовая вода',5000,0,'water',true,false)",[sampleId]);
+ await db.close();
+ const key=randomBytes(32).toString('hex'),testBotToken='12345:'+randomBytes(32).toString('hex');let server,url;
  async function start(){
- server=spawn(process.execPath,['server/index.js'],{env:{...process.env,NODE_ENV:'test',RECEIPT_TEST_MEMORY:'1',CLICK_INSTRUCTIONS:'QA ONLY',PORT:'0',OWNER_USERNAME:'owner',OWNER_PASSWORD:key},stdio:['ignore','pipe','inherit']});
+ server=spawn(process.execPath,['server/index.js'],{env:{...process.env,NODE_ENV:'test',BOT_TOKEN:testBotToken,TELEGRAM_WEBHOOK_SECRET:'',RECEIPT_TEST_MEMORY:'1',CLICK_INSTRUCTIONS:'QA ONLY',PORT:'0',OWNER_USERNAME:'owner',OWNER_PASSWORD:key},stdio:['ignore','pipe','inherit']});
  const line=await Promise.race([once(server.stdout,'data').then(([s])=>JSON.parse(s)),once(server,'exit').then(()=>{throw Error('Startup failed')})]);url='http://localhost:'+line.port+'/api/v1/';
  }
  async function stop(){if(server?.exitCode===null){const exit=once(server,'exit');server.kill();await exit}}
@@ -69,9 +73,16 @@ test('persisted cash pickup requests, authorization and staff transitions',async
  assert.equal(photo.headers.get('content-type'),'image/jpeg');
  assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).format,'jpeg');
  });
+ await t.test('archived products are hidden and cannot be bought or edited',async()=>{
+  assert.deepEqual(await (await req('products?q='+archived.sku)).json(),[]);
+  assert.deepEqual(await (await req('staff/catalog/products?q='+archived.sku,undefined,staff)).json(),[]);
+  assert.equal((await req('products/'+archived.id+'/photo')).status,404);
+  assert.equal((await req('checkout/quote',{items:[{id:archived.id,quantity:1}]},a)).status,409);
+  assert.equal((await req('staff/catalog/products/'+archived.id+'/update',{price:5000,available:true,expected_price:5000,expected_available:false,category:'water'},staff)).status,404);
+ });
  await t.test('categories isolate samples until an authorized operator explicitly opens orders',async()=>{
  const rows=await (await req('products?category=water')).json();
- assert.equal(rows.length,17);
+ assert.equal(rows.length,1);
  assert.ok(rows.every(p=>p.category==='water'&&p.sample&&!p.available));
  const p=rows[0], item={id:p.id,quantity:1},path='staff/catalog/products/'+p.id+'/update';
  assert.equal((await req('checkout/quote',{items:[item]},a)).status,409);
@@ -146,5 +157,5 @@ test('persisted cash pickup requests, authorization and staff transitions',async
  const cookieOnly=await req('auth/android/status',undefined,'maxfun='+native.token);
  assert.equal((await cookieOnly.json()).linked,false);
  });
- await t.test('individual grants, revocation, CLICK review, rejection, replay and fulfillment gate',()=>paymentScenario({req,session,staff,a,b,payload}));
+ await t.test('individual grants, revocation, CLICK review, rejection, replay and fulfillment gate',()=>paymentScenario({req,session,staff,a,b,payload,testBotToken}));
 });

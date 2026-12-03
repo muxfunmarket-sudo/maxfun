@@ -38,7 +38,7 @@ export function mountPublicProductPhotos(api,db){
  api.get('/products/:id/photo',async(req,res)=>{
  const {success,data:id}=z.uuid().safeParse(req.params.id);
  if(!success)return res.sendStatus(404);
- const p=(await db.query('SELECT jpeg_base64 FROM product_photos WHERE product_id=$1',[id])).rows[0];
+ const p=(await db.query('SELECT ph.jpeg_base64 FROM product_photos ph JOIN products p ON p.id=ph.product_id WHERE ph.product_id=$1 AND p.archived_at IS NULL',[id])).rows[0];
  if(!p)return res.sendStatus(404);
  res.set('Cache-Control','public, max-age=60, must-revalidate');
  res.type('image/jpeg').send(Buffer.from(p.jpeg_base64,'base64'));
@@ -49,7 +49,7 @@ export function mountCatalog(api,db){
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
  res.json((await db.query(`SELECT id,name_uz,name_ru,price,available,category,sample,sku FROM products
- WHERE name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku ILIKE $1 ORDER BY sample,sku LIMIT 24 OFFSET $2`,['%'+q+'%',offset])).rows);
+ WHERE archived_at IS NULL AND (name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku ILIKE $1) ORDER BY sample,sku LIMIT 24 OFFSET $2`,['%'+q+'%',offset])).rows);
  });
  api.post('/staff/catalog/products/:id/update',async(req,res)=>{
  const id=z.uuid().parse(req.params.id);
@@ -63,7 +63,7 @@ export function mountCatalog(api,db){
  try{jpeg=await compressProductPhoto(v.image)}catch{return res.status(400).json({error:'invalid_photo'})}
  }
  const result=await db.transaction(async tx=>{
- const before=(await tx.query('SELECT price,available,sample FROM products WHERE id=$1 FOR UPDATE',[id])).rows[0];
+ const before=(await tx.query('SELECT price,available,sample FROM products WHERE id=$1 AND archived_at IS NULL FOR UPDATE',[id])).rows[0];
  if(!before)return {code:404,error:'unknown_product'};
  if(before.price!==v.expected_price||before.available!==v.expected_available)return {code:409,error:'catalog_changed'};
  if(before.sample&&v.available&&!v.activate)return {code:400,error:'confirm_offer'};
