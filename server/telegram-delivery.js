@@ -101,6 +101,20 @@ export function mountTelegramDelivery(bot,db,backend={driverRegister,driverFeed,
    const card=taxiOffer(o,ru);await ctx.reply(card.text,card.options);
   }
  });
+ bot.command('taxi_balance',safe(async(ctx,id,ru)=>{
+  const rows=(await db.query(`SELECT e.kind,e.amount,e.order_id,sum(CASE WHEN e.kind='collection' THEN e.amount ELSE -e.amount END) OVER() AS balance
+   FROM delivery_cash_entries e JOIN delivery_drivers r ON r.telegram_id=e.driver_id WHERE e.driver_id=$1 AND r.approved
+   ORDER BY e.created_at DESC,e.id DESC LIMIT 10`,[id])).rows;
+  const title=msg(ru,'Do‘konga topshiriladigan pul','К возврату в магазин');
+  const lines=rows.map(r=>ref(r.order_id)+' · '+(r.kind==='collection'?'+':'−')+amount(ru,r.amount));
+  return ctx.reply([title+' · '+amount(ru,rows[0]?.balance??0),...lines].join('\n'),{protect_content:true});
+ }));
+ bot.command('handover',safe(async(ctx,id,ru)=>{
+  const [,order,pin,amount,...extra]=String(ctx.message?.text||'').trim().split(/\s+/);
+  if(extra.length||!uuid.test(order)||!/^\d{6}$/.test(pin)||!/^\d{1,15}$/.test(amount))return ctx.reply('/handover ORDER-ID PIN UZS');
+  await backend.driverAdvance(db,id,order,'delivered',{pin,cash:Number(amount)});
+  return ctx.reply(msg(ru,'Yetkazildi','Доставлено'));
+ }));
  bot.command('driver',show);
  bot.action('taxi:menu',async ctx=>{if(privateUser(ctx)){await safeAck(ctx);return show(ctx)}});
  bot.action('taxi:register',safe(async(ctx,id,ru)=>{
@@ -114,6 +128,7 @@ export function mountTelegramDelivery(bot,db,backend={driverRegister,driverFeed,
   await safeAck(ctx);
   const operation=ctx.match[1].toLowerCase(),orderId=ctx.match[2];
   if(!uuid.test(orderId))return ctx.reply(driverError(ru,{status:404}));
+  if(operation==='delivered')return ctx.reply(msg(ru,'Qabul qilishda xaridor PIN kodini va do‘kon uchun olingan summani kiriting. Taxi haqini qo‘shmang.','При вручении введите PIN покупателя и наличные для магазина без стоимости такси.')+'\n/handover '+orderId+' PIN UZS',{protect_content:true});
   const row=operation==='accept'?await backend.driverAccept(db,id,orderId):await backend.driverAdvance(db,id,orderId,operation);
   if(row.status==='delivered')return ctx.reply('🚕 MAXFUN '+ref(row.order_id)+' · '+statusLabel(ru,row.status));
   const card=taxiAssigned(row,ru);

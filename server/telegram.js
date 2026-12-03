@@ -128,13 +128,13 @@ export function mountTelegram(api,db,session){
  });
  bot.command('orders',async ctx=>{
  if(ctx.chat.type!=='private')return;
- const result=await db.query('SELECT o.id,o.status,o.total,d.status AS delivery_status FROM orders o JOIN sessions s ON s.digest=o.customer LEFT JOIN deliveries d ON d.order_id=o.id WHERE s.telegram_id=$1 ORDER BY o.created DESC LIMIT 10',[String(ctx.from.id)]);
+ const result=await db.query('SELECT o.id,o.status,o.total,d.handover_pin,d.status AS delivery_status FROM orders o JOIN sessions s ON s.digest=o.customer LEFT JOIN deliveries d ON d.order_id=o.id WHERE s.telegram_id=$1 ORDER BY o.created DESC LIMIT 10',[String(ctx.from.id)]);
  const ru=ctx.from.language_code==='ru';
  const labels={new:['Yangi','Новый'],accepted:['Qabul qilindi','Принят'],ready:['Tayyor','Готов'],collected:['Topshirildi','Выдан'],cancelled:['Bekor qilindi','Отменён']};
  const deliveryLabels={requested:['Do‘kon tekshiryapti','Магазин проверяет'],offered:['Haydovchi qidirilmoqda','Ищем водителя'],assigned:['Taxi qabul qildi','Водитель назначен'],picked_up:['Taxi do‘kondan oldi','Заказ забран'],onroad:['Yo‘lda','В пути'],delivered:['Yetkazildi','Доставлено'],cancelled:['Bekor qilindi','Отменено']};
- const body=result.rows.map(o=>'#'+o.id.slice(0,8)+' · '+(deliveryLabels[o.delivery_status]||labels[o.status])[Number(ru)]+' · '+o.total+' UZS').join('\n');
+ const body=result.rows.map(o=>'#'+o.id.slice(0,8)+' · '+(deliveryLabels[o.delivery_status]||labels[o.status])[Number(ru)]+' · '+o.total+' UZS'+(o.delivery_status==='onroad'?' · PIN '+o.handover_pin:'')).join('\n');
  if(!body)return ctx.reply(ru?'Заказов пока нет':'Hozircha buyurtma yo‘q');
- return ctx.reply(body,{reply_markup:{inline_keyboard:[[{text:ru?'Статус и карта водителя':'Holat va haydovchi xaritasi',web_app:{url:new URL('/?tab=orders',url).href}}]]}});
+ return ctx.reply(body,{protect_content:true,reply_markup:{inline_keyboard:[[{text:ru?'Статус и карта водителя':'Holat va haydovchi xaritasi',web_app:{url:new URL('/?tab=orders',url).href}}]]}});
  });
  api.post('/telegram/webhook',async(req,res)=>{
  if(!timingSafeEqual(digest(req.get('X-Telegram-Bot-Api-Secret-Token')||''),digest(secret)))return res.sendStatus(403);

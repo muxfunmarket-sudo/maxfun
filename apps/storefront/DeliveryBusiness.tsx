@@ -4,7 +4,7 @@ import {DriverQr} from './DriverQr';
 
 type Driver={telegram_id:string,name:string,approved:boolean};
 type Settings={enabled:boolean,fee:number,store_address:string,store_lat:number|null,store_lng:number|null};
-export type OrderDelivery={status:string,fee:number,customer_pays_taxi?:boolean,address?:string|null,lat?:number|null,lng?:number|null,store_address?:string|null,store_lat?:number|null,store_lng?:number|null,driver_id?:string|null,driver_name?:string|null};
+export type OrderDelivery={handover_pin?:string,status:string,fee:number,customer_pays_taxi?:boolean,address?:string|null,lat?:number|null,lng?:number|null,store_address?:string|null,store_lat?:number|null,store_lng?:number|null,driver_id?:string|null,driver_name?:string|null};
 const label=(status:string,ru:boolean)=>({
  requested:ru?'Ожидает подтверждения':'Do‘kon tasdiqlashi kutilmoqda',
  offered:ru?'Предложено водителям':'Haydovchilarga taklif yuborildi',
@@ -26,11 +26,12 @@ function mapUrl(loc:string){return 'https://www.google.com/maps/search/?api=1&qu
 export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
  const t=(uz:string,rus:string)=>ru?rus:uz;
  const [open,O]=useState(false),[enabled,E]=useState(false),[address,A]=useState(''),[lat,L]=useState(''),[lng,G]=useState('');
+ const [balances,balancesSet]=useState<{order_id:string,remaining:string,driver_id:string}[]>([]);
  const [drivers,D]=useState<Driver[]>([]),[busy,B]=useState(false),[loading,W]=useState(true),[message,M]=useState(''),[error,X]=useState('');
  async function load(){
   W(true);
   try{
-   const [state,list]=await Promise.all([api('staff/delivery/settings'),api('staff/delivery/drivers')]);
+   const [state,list,ledger]=await Promise.all([api('staff/delivery/settings'),api('staff/delivery/drivers'),api('staff/delivery/balances')]);balancesSet(ledger);
    const s:Settings=state.settings??state;
    E(s.enabled);A(s.store_address??'');L(s.store_lat==null?'':String(s.store_lat));G(s.store_lng==null?'':String(s.store_lng));D(list.drivers??list);X('');
   }catch{X(t('Sozlamalarni ochib bo‘lmadi.','Не удалось открыть настройки.'))}
@@ -68,11 +69,16 @@ export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
  <button disabled={busy}>{t('Yetkazishni saqlash','Сохранить доставку')}</button></fieldset></form>
  <h3>{t('Haydovchilar','Водители')}</h3><p>{t('Haydovchi maxfunmarket_bot’ga /driver yuboradi. Faqat siz tasdiqlagan haydovchilarga taklif boradi.','Водитель отправляет /driver боту maxfunmarket_bot. Предложения получают только одобренные водители.')}</p>
  <button onClick={()=>void load()} disabled={busy}>{t('Haydovchilarni yangilash','Обновить водителей')}</button>
+ {balances.map(b=><article key={b.order_id}><p>#{b.order_id.slice(0,8)} · {drivers.find(d=>String(d.telegram_id)===String(b.driver_id))?.name} · {b.remaining} UZS</p><button disabled={busy} onClick={async()=>{
+ const amount=Number(window.prompt(t('Do‘konga amalda topshirilgan mahsulot puli','Фактически сданные деньги за товары')));
+ if(!Number.isSafeInteger(amount)||amount<=0||amount>Number(b.remaining)||!window.confirm(t('Pul qabul qilinganini tasdiqlaysizmi?','Подтвердить получение денег?')))return;
+ B(true);try{await api('staff/delivery/settle/'+b.order_id,{amount,expected:Number(b.remaining),received:true,key:crypto.randomUUID()});await load()}catch{X(t('Qoldiqni yangilang','Обновите остаток'))}finally{B(false)}
+ }}>{t('Pulni qabul qilish','Принять наличные')}</button></article>)}
  {drivers.map(driver=><article key={driver.telegram_id}><p>{driver.name} · {driver.approved?t('Tasdiqlangan','Одобрен'):t('Kutilmoqda','Ожидает')}</p><button disabled={busy} onClick={()=>void approve(driver)}>{driver.approved?t('Ruxsatni bekor qilish','Отозвать допуск'):t('Haydovchini tasdiqlash','Одобрить водителя')}</button></article>)}
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}</details>;
 }
 
-export function DeliveryOrderCard({ru,locale,staff,delivery,orderId,ready,refresh}:{ru:boolean,locale?:'uz'|'ru'|'en',staff:boolean,delivery:OrderDelivery,orderId:string,ready:boolean,refresh:()=>Promise<void>}){
+export function DeliveryOrderCard({ru,locale,staff,owner,delivery,orderId,ready,refresh}:{ru:boolean,locale?:'uz'|'ru'|'en',staff:boolean,owner:boolean,delivery:OrderDelivery,orderId:string,ready:boolean,refresh:()=>Promise<void>}){
  const t=(uz:string,rus:string,en=uz)=>locale==='en'?en:ru?rus:uz;
  const [busy,B]=useState(false),[message,M]=useState(''),[error,E]=useState('');
  async function offer(){
@@ -89,6 +95,10 @@ export function DeliveryOrderCard({ru,locale,staff,delivery,orderId,ready,refres
  const buyer=point(delivery.lat,delivery.lng),shop=point(delivery.store_lat,delivery.store_lng);
  return <aside className="order-proposal">
  <strong>{locale==='en'?'Delivery':t('Yetkazish','Доставка')} · {locale==='en'?({requested:'Awaiting store confirmation',offered:'Finding a driver',assigned:'Driver accepted',picked_up:'Collected by taxi',pickup:'Collected by taxi',onroad:'On the way',on_road:'On the way',delivered:'Delivered',cancelled:'Cancelled'} as Record<string,string>)[delivery.status]||delivery.status:label(delivery.status,ru)}</strong><p>{delivery.customer_pays_taxi?(locale==='en'?'The taxi fare is paid directly to the driver and is not included.':t('Taxi haqini mijoz haydovchiga alohida to‘laydi. Narxi buyurtmaga kiritilmagan.','Клиент платит водителю отдельно. Цена поездки не входит в заказ.')):<>{t('Yetkazish haqi','Стоимость доставки')}: {Number(delivery.fee).toLocaleString('ru-RU')} {t('so‘m','сум')}</>}</p>
+ {!staff&&delivery.handover_pin&&<p>{t('Faqat buyurtmani olganda ayting','Назовите только при получении','Share only when you receive your order')} · PIN {delivery.handover_pin}</p>}
+ {owner&&delivery.status==='assigned'&&<button disabled={busy} onClick={async()=>{if(!confirm(t('Buyurtmani boshqa haydovchiga taklif qilasizmi?','Предложить заказ другому водителю?')))return;
+ B(true);try{await api('staff/orders/'+orderId+'/delivery/reassign',{previous_driver:delivery.driver_id});await refresh()}catch{E(t('Holatni yangilang','Обновите статус'))}finally{B(false)}
+ }}>{t('Haydovchini qayta tanlash','Переназначить водителя','Reopen driver assignment')}</button>}
  {staff&&<>
  {delivery.address&&<p>{t('Mijoz manzili','Адрес клиента')}: {delivery.address}</p>}
  {delivery.store_address&&<p>{t('Do‘kon manzili','Адрес магазина')}: {delivery.store_address}</p>}
