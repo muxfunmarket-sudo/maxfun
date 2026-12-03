@@ -1,0 +1,4 @@
+# Release review
+Local checks cover session isolation, staff authorization, server-side quoting, stock contention, transactional reservation restoration, state transition guards, Telegram launch signature and age checks, and CSV field validation. Database statements bind parameters. Sessions use random credentials, store only their digests and use HttpOnly cookies. Production enables Secure cookies.
+
+Release blockers include individual employee identities and revocation, phone verification, stronger rate limits across processes, retention and deletion, verified Android session persistence, private receipt storage, owner-approved policies and disaster recovery. The current operator key is shared. Keep this build in a synthetic-data test environment. Do not accept money or customer data until the relevant modules and workflows are reviewed.

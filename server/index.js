@@ -1,0 +1,103 @@
+import {mountTelegram} from './telegram.js';
+import {mountCatalog} from './catalog.js';
+import express from 'express';
+import {randomBytes,createHash,randomUUID,timingSafeEqual} from 'node:crypto';
+import {z} from 'zod';
+import {openDatabase} from './db.js';
+const db=await openDatabase();
+const app=express();
+const prod=process.env.NODE_ENV==='production';
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const fail=(status,code)=>{throw Object.assign(Error(code),{status,code})};
+app.disable('x-powered-by');
+app.use((req,res,next)=>{
+  res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self'; frame-ancestors 'self' https://web.telegram.org"});
+  if(req.path.startsWith('/api'))res.set('Cache-Control','no-store');
+  if(req.method==='POST' && (!req.is('application/json') || req.headers.origin && req.headers.origin!==(process.env.PUBLIC_BASE_URL||'http://'+req.get('host'))))return res.status(403).json({error:'origin'});
+  next();
+});
+app.use(express.json({limit:'600kb'}));
+app.get('/health',(_,res)=>res.json({ok:true}));
+app.get('/ready',async(_,res)=>{await db.query('SELECT 1');res.json({ok:true})});
+const api=express.Router();app.use('/api/v1',api);
+api.use(async(req,res,next)=>{
+ const token=/\bmaxfun=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
+ req.actor=token?hash(token):null;
+ req.session=req.actor?(await db.query('SELECT staff,telegram_id FROM sessions WHERE digest=$1 AND expires>now()',[req.actor])).rows[0]:null;
+ next();
+});
+async function session(res,staff,telegramId=null){
+ const token=randomBytes(32).toString('hex');
+ await db.query("INSERT INTO sessions(digest,staff,expires,telegram_id) VALUES ($1,$2,now()+ interval '7 days',$3)",[hash(token),staff,telegramId]);
+ res.cookie('maxfun',token,{httpOnly:true,secure:prod,sameSite:'strict',maxAge:604800000,path:'/'});
+}
+mountTelegram(api,db,session);
+api.post('/session',async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
+const attempts=new Map();
+setInterval(()=>{for(const [key,item] of attempts)if(item.until<Date.now())attempts.delete(key)},60000).unref();
+api.post('/staff/login',async(req,res)=>{
+ const attempt=attempts.get(req.ip)||{n:0,until:Date.now()+60000};attempts.set(req.ip,attempt);
+ if(++attempt.n>10)fail(429,'retry_later');
+ const key=z.string().max(256).parse(req.body.key);
+ if(!process.env.OPERATOR_KEY || !timingSafeEqual(Buffer.from(hash(key)),Buffer.from(hash(process.env.OPERATOR_KEY))))fail(403,'forbidden');
+ await session(res,true);res.json({ok:true});
+});
+api.get('/products',async(req,res)=>{
+ const q=z.string().max(100).parse(req.query.q||'');
+ const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
+ res.json((await db.query("SELECT * FROM products WHERE name_uz ILIKE $1 OR name_ru ILIKE $1 OR sku=$2 ORDER BY sku LIMIT 24 OFFSET $3",['%'+q+'%',q,offset])).rows);
+});
+api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
+api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});
+mountCatalog(api,db);
+const item=z.object({id:z.uuid(),quantity:z.number().int().min(1).max(999)});
+const cart=z.array(item).min(1).max(100).refine(xs=>new Set(xs.map(x=>x.id)).size===xs.length);
+async function quote(tx,items,lock=false){
+ const lines=[];
+ for(const item of [...items].sort((a,b)=>a.id.localeCompare(b.id))){
+  const p=(await tx.query('SELECT * FROM products WHERE id=$1'+(lock?' FOR UPDATE':''),[item.id])).rows[0];
+  if(!p||p.stock<item.quantity)fail(409,'stock_changed');
+  lines.push({...item,name:p.name_uz,price:p.price});
+ }
+ return {lines,total:lines.reduce((s,i)=>s+i.price*i.quantity,0)};
+}
+api.post('/checkout/quote',async(req,res)=>res.json(await quote(db,cart.parse(req.body.items))));
+api.post('/orders',async(req,res)=>{
+ const data=z.object({key:z.uuid(),name:z.string().trim().min(1).max(100),phone:z.string().regex(/^\+998\d{9}$/),items:cart,total:z.number().int().nonnegative()}).strict().parse(req.body);
+ const fingerprint=hash(JSON.stringify(data));
+ const order=await db.transaction(async tx=>{
+  await tx.query('SELECT digest FROM sessions WHERE digest=$1 FOR UPDATE',[req.actor]);
+  const previous=(await tx.query('SELECT id,total,status,fingerprint FROM orders WHERE customer=$1 AND request_key=$2',[req.actor,data.key])).rows[0];
+  if(previous){if(previous.fingerprint!==fingerprint)fail(409,'key_conflict');return {id:previous.id,total:previous.total,status:previous.status}}
+  const {lines,total}=await quote(tx,data.items,true);if(total!==data.total)fail(409,'price_changed');
+  const id=randomUUID();
+  await tx.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status) VALUES ($1,$2,$3,$4,$5,$6,$7,'new')",[id,req.actor,data.key,fingerprint,data.name,data.phone,total]);
+  for(const line of lines){
+   await tx.query('INSERT INTO order_items VALUES ($1,$2,$3,$4,$5)',[id,line.id,line.name,line.quantity,line.price]);
+   await tx.query('UPDATE products SET stock=stock-$2 WHERE id=$1',[line.id,line.quantity]);
+  }
+  await tx.query("INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,'new')",[id,req.actor]);
+  return {id,total,status:'new'};
+ });res.json(order);
+});
+api.get('/orders',async(req,res)=>res.json((await db.query('SELECT id,total,status,created FROM orders WHERE customer=$1 OR customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY created DESC LIMIT 50',[req.actor,req.session.telegram_id])).rows));
+api.get('/staff/orders',async(req,res)=>res.json((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,
+ (SELECT json_agg(json_build_object('name',i.name,'quantity',i.quantity)) FROM order_items i WHERE i.order_id=o.id) AS items
+ FROM orders o ORDER BY o.created DESC LIMIT 100`)).rows));
+api.post('/staff/orders/:id/status',async(req,res)=>{
+ const id=z.uuid().parse(req.params.id);
+ const status=z.enum(['accepted','ready','collected','cancelled']).parse(req.body.status);
+ const allowed={accepted:['new'],ready:['accepted'],collected:['ready'],cancelled:['new','accepted','ready']};
+ await db.transaction(async tx=>{
+ const old=(await tx.query('SELECT status FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
+ if(!old||!allowed[status].includes(old.status))fail(409,'transition');
+ await tx.query('UPDATE orders SET status=$2 WHERE id=$1',[id,status]);
+ if(status==='cancelled')await tx.query('UPDATE products p SET stock=p.stock+i.quantity FROM order_items i WHERE i.order_id=$1 AND i.product_id=p.id',[id]);
+ await tx.query('INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,$3)',[id,req.actor,status]);
+ });res.json({id,status});
+});
+app.use(express.static('dist'));
+app.get('/business',(req,res)=>res.sendFile('index.html',{root:'dist'}));
+app.use((err,req,res,next)=>{const status=err instanceof z.ZodError?400:err.status||500;res.status(status).json({error:err instanceof z.ZodError?'invalid':status<500?err.code||'invalid':'server_error'});});
+const server=app.listen(Number(process.env.PORT||3000),()=>console.log(JSON.stringify({event:'listening',port:server.address().port})));
+process.on('SIGTERM',()=>server.close(async()=>{await db.close();process.exit(0)}));

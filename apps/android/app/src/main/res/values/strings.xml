@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MAXFUN</string>
+    <string name="title_activity_main">MAXFUN</string>
+    <string name="package_name">uz.maxfun.market</string>
+    <string name="custom_url_scheme">uz.maxfun.market</string>
+</resources>

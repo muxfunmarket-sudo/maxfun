@@ -1,0 +1,30 @@
+import fs from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+import pg from 'pg';
+
+export async function openDatabase() {
+  let db;
+  if (process.env.DATABASE_URL) {
+    const pool = new pg.Pool({connectionString:process.env.DATABASE_URL});
+    db = {query:pool.query.bind(pool), close:()=>pool.end(), async transaction(work) {
+      const client=await pool.connect();
+      try { await client.query('BEGIN'); const result=await work(client); await client.query('COMMIT'); return result; }
+      catch(error){await client.query('ROLLBACK'); throw error;} finally {client.release();}
+    }};
+  } else {
+    if (process.env.NODE_ENV==='production') throw Error('DATABASE_URL required');
+    await fs.mkdir('.runtime',{recursive:true});
+    db=new PGlite(process.env.MAXFUN_TEST_DB || '.runtime/postgres');
+  }
+  await db.transaction(async tx=>{
+    await tx.query('SELECT pg_advisory_xact_lock(610042)');
+    await tx.query('CREATE TABLE IF NOT EXISTS migrations (id text PRIMARY KEY)');
+    const folder=new URL('../database/migrations/',import.meta.url);
+    for(const file of (await fs.readdir(folder)).sort()){
+      if((await tx.query('SELECT id FROM migrations WHERE id=$1',[file])).rows.length) continue;
+      for(const statement of (await fs.readFile(new URL(file,folder),'utf8')).split(';').filter(s=>s.trim())) await tx.query(statement);
+      await tx.query('INSERT INTO migrations VALUES ($1)',[file]);
+    }
+  });
+  return db;
+}
