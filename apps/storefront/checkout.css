@@ -35,3 +35,13 @@
 .mf-review{scroll-margin-block:63px 120px}
 @media (max-width:350px){.mf-checkout-footer{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.customer-polish .mf-choice{transition:none}}
+
+/* Keep the final total and single action together, without a separate review screen. */
+.customer-polish .mf-only-payment{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px solid var(--mf-control-line);border-radius:13px}
+.mf-only-payment strong,.mf-only-payment small{display:block}
+.mf-only-payment small{margin-top:3px}
+.mf-quoted-total{min-width:0}
+.mf-quoted-total strong{font-variant-numeric:tabular-nums}
+.customer-polish .mf-order-receipt{margin:0 0 12px;font-size:.95rem}
+.mf-order-receipt p{margin:3px 0 0;font-size:.82em}
+@media(max-width:400px){.mf-checkout-footer{grid-template-columns:1fr;gap:8px}}

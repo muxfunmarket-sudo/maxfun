@@ -1,6 +1,7 @@
 """Run against the isolated local QA service. No external requests."""
 import os
-from playwright.sync_api import sync_playwright
+import re
+from playwright.sync_api import expect, sync_playwright
 url = "http://127.0.0.1:38127"
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.environ.get("MAXFUN_CHROMIUM"), args=["--no-sandbox"])
@@ -11,8 +12,7 @@ with sync_playwright() as pw:
     customer.get_by_role("button", name="Savat · 1").click()
     customer.get_by_label("Ism", exact=True).fill("QA")
     customer.get_by_label("Telefon").fill("+998000000000")
-    customer.get_by_role("button", name="Tekshirish").click()
-    customer.get_by_role("button", name="Buyurtmani tasdiqlash").click()
+    customer.get_by_role("button", name="Buyurtma berish").click()
     customer.get_by_role("heading", name="Yangi").wait_for()
     operator = browser.new_page(viewport={"width": 360, "height": 800})
     operator.goto(url + "/business")
@@ -20,7 +20,7 @@ with sync_playwright() as pw:
     operator.get_by_label("Login", exact=True).fill("owner")
     operator.get_by_label("Parol", exact=True).fill(os.environ["OWNER_PASSWORD"])
     operator.get_by_role("button", name="Kirish").click()
-    operator.get_by_role("button", name="Qabul qilindi").first.click()
+    operator.get_by_role("button", name="Qabul qilish").first.click()
     operator.get_by_role("heading", name="Qabul qilindi").first.wait_for()
     operator.get_by_role("button", name="Boshqaruv",exact=True).click()
     operator.get_by_text("Yangi mahsulotlarni import qilish",exact=True).click()
@@ -41,8 +41,7 @@ with sync_playwright() as pw:
     customer.get_by_label("Ism", exact=True).fill("QA CLICK")
     customer.get_by_label("Telefon").fill("+998000000000")
     customer.get_by_role("radio",name="CLICK orqali o‘tkazma",exact=True).check()
-    customer.get_by_role("button", name="Tekshirish").click()
-    customer.get_by_role("button", name="Buyurtmani tasdiqlash").click()
+    customer.get_by_role("button", name="Buyurtma berish").click()
     customer.get_by_text("CLICK · Tovarlar tekshirilmoqda").wait_for()
     operator.get_by_role("button",name="Buyurtmalar",exact=False).click()
     operator.get_by_role("button",name="Yangilash",exact=True).click()
@@ -61,7 +60,25 @@ with sync_playwright() as pw:
         customer.get_by_role("button",name="Chekni yuborish").click()
         customer.get_by_text("CLICK · To‘lov tekshirilmoqda").wait_for()
         operator.get_by_role("button",name="Yangilash",exact=True).click()
-        operator.get_by_role("link",name="Chekni ochish").wait_for()
+        preview = operator.get_by_role("button", name="Chekni ochish", exact=True)
+        preview.wait_for(timeout=5000)
+        assert not operator.locator(".payment-receipt a[target='_blank']").count()
+        open_pages = len(operator.context.pages)
+        with operator.expect_response(lambda r: "/receipt?view=inline" in r.url) as pending_receipt:
+            preview.click()
+        response = pending_receipt.value
+        assert response.ok
+        assert response.headers.get("cache-control") == "no-store"
+        request_headers = response.request.all_headers()
+        assert "maxfun=" in request_headers.get("cookie", "")
+        assert "authorization" not in request_headers
+        assert customer.request.get(response.url).status == 403
+        image = operator.get_by_role("img", name="To‘lov cheki", exact=True)
+        image.wait_for()
+        operator.wait_for_function("(img) => img.complete && img.naturalWidth > 0", arg=image.element_handle())
+        assert len(operator.context.pages) == open_pages
+        operator.get_by_role("button", name="Chekni yopish", exact=True).click()
+        image.wait_for(state="detached")
     upload(b"abc")
     operator.get_by_label("Rad etish sababi").fill("QA check again")
     operator.get_by_role("button",name="Chekni rad etish").click()
@@ -76,7 +93,7 @@ with sync_playwright() as pw:
     operator.get_by_text("CLICK · To‘lov tasdiqlandi").wait_for()
     customer.get_by_role("button",name="Buyurtmalarim").click()
     customer.get_by_text("CLICK · To‘lov tasdiqlandi").wait_for()
-    print("PASS mobile CLICK stock approval, receipt, rejection, replacement, manual verification and customer status")
+    print("PASS mobile CLICK stock approval, cookie-only in-page receipt preview, rejection, replacement, manual verification and customer status")
     operator.get_by_role("button",name="Mahsulot qo‘shish",exact=True).click()
     operator.get_by_label("Mahsulot nomi").fill("QA telefon mahsuloti")
     operator.get_by_label("Narxi (so‘m)").fill("9200")
@@ -116,8 +133,7 @@ with sync_playwright() as pw:
     customer.get_by_role("button", name="Savat · 1").click()
     customer.get_by_label("Ism", exact=True).fill("QA SUB")
     customer.get_by_label("Telefon").fill("+998000000000")
-    customer.get_by_role("button", name="Tekshirish").click()
-    customer.get_by_role("button", name="Buyurtmani tasdiqlash").click()
+    customer.get_by_role("button", name="Buyurtma berish").click()
     customer.get_by_role("heading", name="Yangi", exact=True).wait_for()
     operator.get_by_role("button",name="Buyurtmalar",exact=False).click()
     operator.get_by_role("button", name="Yangilash",exact=True).click()
@@ -129,7 +145,7 @@ with sync_playwright() as pw:
     request.get_by_label("Taklif qilinadigan mahsulot").select_option(index=1)
     request.get_by_role("button",name="Xaridorga taklif qilish").click()
     request.get_by_text("Xaridor roziligi kutilmoqda.").wait_for()
-    assert request.get_by_role("button",name="Qabul qilindi").is_disabled()
+    assert request.get_by_role("button",name="Qabul qilish").count()==0
     customer.get_by_role("button",name="Buyurtmalarim").click()
     customer.get_by_role("button",name="Almashtirishga roziman").click()
     customer.get_by_text("Almashtirish tasdiqlandi.").wait_for()
@@ -149,25 +165,32 @@ with sync_playwright() as pw:
     customer.get_by_label("Ism",exact=True).fill("QA DELIVERY")
     customer.get_by_label("Telefon").fill("+998000000000")
     customer.get_by_role("radio",name="Taxi orqali yetkazish",exact=True).check()
-    customer.get_by_label("Manzil va mo‘ljal").fill("QA manual landmark")
+    address = customer.get_by_label("Manzil va mo‘ljal")
     customer.context.grant_permissions(["geolocation"],origin=url)
+    customer.context.set_geolocation({"latitude":40.1,"longitude":71.1,"accuracy":250})
+    customer.get_by_role("button",name="Joylashuvimni belgilash").click()
+    customer.get_by_text("Joylashuv taxminiy. Manzilni ham yozing. (±250 m)",exact=True).wait_for()
+    assert address.get_attribute("required") is not None
+    customer.get_by_role("button",name="Buyurtma berish").click()
+    assert not address.evaluate("(el) => el.validity.valid")
+    assert not customer.get_by_text("Buyurtma yuborildi",exact=False).count()
+    address.fill("QA manual landmark")
     customer.context.set_geolocation({"latitude":40.1,"longitude":71.1,"accuracy":20})
     customer.get_by_role("button",name="Joylashuvimni belgilash").click()
-    customer.get_by_text("Joylashuv belgilandi",exact=True).wait_for()
-    customer.get_by_role("button",name="Tekshirish").click()
+    customer.get_by_text("Joylashuv belgilandi (±20 m)",exact=True).wait_for()
     customer.get_by_text("Jami summa faqat mahsulotlar uchun.",exact=False).wait_for()
-    review_total=customer.locator(".mf-review > strong").inner_text()
+    review_total=customer.locator(".mf-quoted-total > strong").inner_text()
     assert "2500" in "".join(review_total.split()), review_total
-    customer.get_by_role("button",name="Buyurtmani tasdiqlash").click()
+    customer.get_by_role("button",name="Buyurtma berish").click()
     customer.get_by_text("Yetkazish · Do‘kon tasdiqlashi kutilmoqda",exact=True).wait_for()
     operator.get_by_role("button",name="Buyurtmalar",exact=False).click()
     operator.get_by_role("button",name="Yangilash",exact=True).click()
     delivery=operator.locator("article").filter(has_text="QA DELIVERY")
     delivery.get_by_text("Mijoz manzili: QA manual landmark",exact=True).wait_for()
     assert "40.1%2C71.1" in (delivery.get_by_role("link",name="Mijoz nuqtasi").get_attribute("href") or "")
-    assert delivery.get_by_role("button",name="Haydovchilarga taklif qilish").is_disabled()
-    delivery.get_by_role("button",name="Qabul qilindi",exact=True).click()
-    delivery.get_by_role("button",name="Tayyor",exact=True).click()
+    assert delivery.get_by_role("button",name="Haydovchilarga taklif qilish").count()==0
+    delivery.get_by_role("button",name="Qabul qilish",exact=True).click()
+    delivery.get_by_role("button",name="Tayyor deb belgilash",exact=True).click()
     delivery.get_by_role("button",name="Haydovchilarga taklif qilish").click()
     delivery.get_by_text("Avval /driver orqali ariza bergan haydovchini tasdiqlang.",exact=True).wait_for()
     print("PASS phone-sized goods-only checkout with separate taxi fare, GPS/manual address and dispatch lock")
@@ -225,9 +248,9 @@ with sync_playwright() as pw:
     buyer.get_by_role("heading",name="Coca-Cola QA · 1.5 L").wait_for()
     buyer.get_by_label("Ism",exact=True).fill("QA VARIANT")
     buyer.get_by_label("Telefon",exact=True).fill("+998000000000")
-    buyer.get_by_role("button",name="Tekshirish",exact=True).click()
-    assert "11 000" in buyer.get_by_text("Jami",exact=False).inner_text().replace("\u00a0"," ")
-    buyer.get_by_role("button",name="Buyurtmani tasdiqlash").click()
+    buyer.get_by_role("button",name="Buyurtma berish",exact=True).wait_for()
+    expect(buyer.locator(".mf-quoted-total strong")).to_contain_text(re.compile(r"11\s*000"))
+    buyer.get_by_role("button",name="Buyurtma berish").click()
     buyer.get_by_role("heading",name="Yangi",exact=True).wait_for()
     print("PASS one catalog card, four real variants and separate photos, exact variant checkout")
     employee_id=appointed.json()["id"]
@@ -240,9 +263,9 @@ with sync_playwright() as pw:
     assert buyer.locator("main").get_attribute("data-resolved-theme")=="dark"
     buyer.get_by_role("button",name="English",exact=True).click()
     buyer.get_by_role("button",name="Home",exact=True).click()
-    buyer.get_by_role("heading",name="Offers",exact=True).wait_for()
+    buyer.get_by_role("heading",name="Offers and collections",exact=True).wait_for()
     assert buyer.get_by_text("Oken Market",exact=True).is_visible()
-    assert buyer.get_by_role("link",name="Call store +998 91 046 77 12").get_attribute("href")=="tel:+998910467712"
+    assert buyer.get_by_role("link",name="Call store +998000000099").get_attribute("href")=="tel:+998000000099"
     assert not buyer.get_by_text("Bugun nima xarid qilamiz?",exact=True).count()
     assert not buyer.get_by_role("button",name="Log out",exact=True).count()
     operator.get_by_role("button",name="Boshqaruv",exact=True).click()
@@ -255,6 +278,7 @@ with sync_playwright() as pw:
     offer.get_by_role("button",name="Saqlash",exact=True).click()
     offer.get_by_role("status").get_by_text("Saqlandi.",exact=True).wait_for()
     buyer.reload()
+    buyer.get_by_role("heading",name="Offers",exact=True).wait_for()
     buyer.get_by_role("button",name="QA non chegirmasi",exact=False).click()
     article=buyer.locator(".mf-catalog-grid article").filter(has_text="Sinov non")
     article.get_by_role("button",name="Add to cart",exact=True).click()

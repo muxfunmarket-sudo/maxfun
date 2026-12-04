@@ -1,5 +1,9 @@
-import {getStoreLocation} from './store-location.js';
-import {mountDedicatedStaffBot} from './telegram-staff-bot.js';
+import {startCancellationNotices} from './customer-cancel.js';
+import {sendPrivateTelegramNotice} from './order-notification-worker.js';
+import {startCustomerOrderNotices} from './customer-order-notices.js';
+import {startStaffOrderReminders} from './staff-order-reminders.js';
+import {makeCustomerWelcome} from './telegram-entry.js';
+import {initializeTelegramBot,mountDedicatedStaffBot} from './telegram-staff-bot.js';
 import {mountTelegramMarketing} from './telegram-marketing.js';
 import {listPublicOffers} from './catalog-offers.js';
 import {saveTelegramCustomer} from './telegram-profile.js';
@@ -10,11 +14,11 @@ import {mountTelegramDeliveryLive} from './delivery-live.js';
 import {resolveDriverQr} from './driver-qr.js';
 import {driverFeed} from './delivery.js';
 import {taxiOffer,taxiAssigned} from './telegram-delivery.js';
-import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
+import {createHmac,timingSafeEqual} from 'node:crypto';
+import {telegramWebhook,startTelegramUpdateSweep} from './telegram-webhook.js';
 import {Telegraf} from 'telegraf';
 import {approveAndroidLink,bindAndroidLink,ownPhone} from './android-link.js';
 import {mountTelegramDelivery} from './telegram-delivery.js';
-const digest=value=>createHash('sha256').update(value).digest();
 export function verifyInitDataUser(raw,token,now=Math.floor(Date.now()/1000)){
  if(typeof raw!=='string'||raw.length>10000||!token)return null;
  const params=new URLSearchParams(raw);
@@ -34,49 +38,46 @@ export function verifyInitData(raw,token,now){
  const user=verifyInitDataUser(raw,token,now);
  return user?String(user.id):null;
 }
-export function mountTelegram(api,db,session){
+export function mountTelegram(api,db,session,{
+ token=process.env.BOT_TOKEN,secret=process.env.TELEGRAM_WEBHOOK_SECRET,url=process.env.PUBLIC_BASE_URL,
+ staffToken=process.env.STAFF_BOT_TOKEN,register=process.env.NODE_ENV==='production'&&process.env.TELEGRAM_REGISTER_WEBHOOK==='1',
+ marketingEnabled=process.env.TELEGRAM_MARKETING_ENABLED==='1',
+ makeBot=value=>new Telegraf(value),makeStaffBot
+}={}){
  api.post('/auth/telegram',async(req,res)=>{
- const user=verifyInitDataUser(req.body.initData,process.env.BOT_TOKEN);
+ const user=verifyInitDataUser(req.body.initData,token);
  if(!user)return res.status(401).json({error:'telegram_auth_failed'});
  await saveTelegramCustomer(db,user);
  await session(res,false,String(user.id));res.json({ok:true});
  });
- const token=process.env.BOT_TOKEN,secret=process.env.TELEGRAM_WEBHOOK_SECRET,url=process.env.PUBLIC_BASE_URL;
  const apkUrl=/^https:\/\/github\.com\/muxfunmarket-sudo\/maxfun\/releases\/download\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.apk$/.test(process.env.MAXFUN_APK_URL||'')?process.env.MAXFUN_APK_URL:null;
- const staffBotUsername=mountDedicatedStaffBot(api,db);
- let registeredBot=null,groupState='checking',groupTimer;
+ const staffBotUsername=mountDedicatedStaffBot(api,db,{
+  token:staffToken,customerToken:token,sharedSecret:secret,publicOrigin:url,register,makeBot:makeStaffBot
+ });
+ let registeredBot=null,groupState='checking',groupTimer,startup;
  api.get('/telegram/status',(_req,res)=>{
  res.set('Cache-Control','no-store');
- res.json(registeredBot?{ready:true,bot:registeredBot,staff_group:groupState,staff_bot:staffBotUsername(),...(apkUrl?{apk:apkUrl}:{})}:{ready:false});
+ res.json({
+  ready:!!registeredBot,webhook_registered:startup?.getWebhookRegistered()??false,
+  staff_webhook_registered:staffBotUsername.getWebhookRegistered?.()??false,
+  ...(registeredBot?{bot:registeredBot,staff_group:groupState,staff_bot:staffBotUsername(),...(apkUrl?{apk:apkUrl}:{})}:{})
  });
- if(!token||!secret||!url?.startsWith('https://'))return {};
- const bot=new Telegraf(token);
- const marketing=mountTelegramMarketing(bot,db,{loadOffers:listPublicOffers,publicOrigin:url,enabled:process.env.TELEGRAM_MARKETING_ENABLED==='1'});
+ });
+ if(!token||!secret||!url?.startsWith('https://'))return {stopAlerts:()=>staffBotUsername.stop?.()};
+ const bot=makeBot(token);
+ const marketing=mountTelegramMarketing(bot,db,{loadOffers:listPublicOffers,publicOrigin:url,enabled:marketingEnabled});
  const delivery=mountTelegramDelivery(bot,db);
  const staff=mountTelegramStaff(bot,db,{getStaffTelegram:()=>staffBotUsername.getTelegram?.()});
- let alertWorker;
+ let alertWorker,reminders,customerNotices,cancelNotices;
  const wakeAlerts=()=>alertWorker?.wake();
- mountTelegramDeliveryLive(bot,db);
+ const stopLiveSweep=mountTelegramDeliveryLive(bot,db);
  mountTelegramShop(bot,db,{onOrder:wakeAlerts});
  const isPrivate=ctx=>ctx.chat?.type==='private'&&ctx.chat.id===ctx.from?.id;
  const ru=ctx=>ctx.from?.language_code==='ru';
  const choose=(ctx,uz,rus)=>ru(ctx)?rus:uz;
- const welcome=async ctx=>{
-  const buttons=[[{text:choose(ctx,'Do‘konni ochish','Открыть магазин'),web_app:{url}}]];
-  if(apkUrl){
-    buttons.push([{text:choose(ctx,'Android APK’ni yuklash','Скачать APK для Android'),url:apkUrl}]);
-  }
-  buttons.push([{text:choose(ctx,'Telefon raqamni tasdiqlash','Подтвердить номер телефона'),callback_data:'verify-phone'}]);
-  buttons.push([{text:choose(ctx,'Bot ichida buyurtma','Заказать в боте'),callback_data:'shop:menu'}]);
-  const {mapUrl}=getStoreLocation();
-  if(mapUrl)buttons.push([{text:choose(ctx,'Oken Market xaritada','Oken Market на карте'),url:mapUrl}]);
-  buttons.push([{text:choose(ctx,'Haydovchilar','Водителям'),callback_data:'taxi:menu'}]);
-  buttons.push([marketing.settingsButton(ctx)]);
-  const staffButtons=await staff.welcomeButtons(ctx),dedicated=staffBotUsername();
-  if(dedicated&&staffButtons.length)buttons.push([{text:choose(ctx,'Xodimlar botini ochish','Открыть бот сотрудников'),url:'https://t.me/'+dedicated}]);
-  else buttons.push(...staffButtons);
-  return ctx.reply(choose(ctx,'MAXFUN · 24/7. Android ilovasiga kirish uchun uni ochib Telegram orqali ulaning.','MAXFUN · 24/7. Для входа откройте Android-приложение и подключитесь через Telegram.'),{reply_markup:{inline_keyboard:buttons}});
- };
+ const entry=makeCustomerWelcome({url,staff,staffBotUsername,marketing,apkUrl});
+ entry.mount(bot);
+ const welcome=entry.open;
  const requestPhone=ctx=>ctx.reply(choose(ctx,
   'MAXFUN ilovasiga ulanish uchun o‘z Telegram raqamingizni tugma orqali yuboring. Biz uni hisobingizni tasdiqlash uchun saqlaymiz.',
   'Для входа в MAXFUN отправьте свой номер Telegram кнопкой. Номер сохраняется для подтверждения аккаунта.'),
@@ -143,40 +144,26 @@ export function mountTelegram(api,db,session){
  if(!body)return ctx.reply(ru?'Заказов пока нет':'Hozircha buyurtma yo‘q');
  return ctx.reply(body,{reply_markup:{inline_keyboard:[[{text:ru?'Статус и карта водителя':'Holat va haydovchi xaritasi',web_app:{url:new URL('/?tab=orders',url).href}}]]}});
  });
- api.post('/telegram/webhook',async(req,res)=>{
- if(!timingSafeEqual(digest(req.get('X-Telegram-Bot-Api-Secret-Token')||''),digest(secret)))return res.sendStatus(403);
- await bot.handleUpdate(req.body);res.sendStatus(200);
- });
- if(process.env.NODE_ENV==='production'&&process.env.TELEGRAM_REGISTER_WEBHOOK==='1'){
+ api.post('/telegram/webhook',telegramWebhook(bot,db,{secret,token,source:'customer'}));
+ const stopWebhookSweep=startTelegramUpdateSweep(db);
  const webhookUrl=new URL('/api/v1/telegram/webhook',url).href;
- const register=async (attempt=1)=>{
- try{
- const existing=await bot.telegram.getWebhookInfo();
- if(existing.url&&existing.url!==webhookUrl){
- console.warn(JSON.stringify({event:'telegram_webhook_already_in_use'}));return;
- }
- const identity=await bot.telegram.getMe();
- if(!identity?.is_bot||!identity.username)throw new Error('telegram_bot_identity_missing');
- bot.botInfo=identity;
- await bot.telegram.setWebhook(webhookUrl,{secret_token:secret,allowed_updates:['message','callback_query','edited_message'],drop_pending_updates:false});
- const verified=await bot.telegram.getWebhookInfo();
- if(verified.url!==webhookUrl)throw new Error('telegram_webhook_wrong_origin');
- registeredBot=identity.username;
- const checkGroup=async()=>{try{groupState=await staff.groupReadiness(identity.id)}catch{groupState='check_failed'}};
- void checkGroup();
- groupTimer??=setInterval(()=>void checkGroup(),60000);
- groupTimer.unref();
- alertWorker??=startStaffAlertWorker(db,staff.notifyNewOrder);
- alertWorker.wake();
- marketing.start();
- console.log(JSON.stringify({event:'telegram_webhook_ready'}));
- }catch(e){
- const code=Number(e?.response?.error_code);
- console.warn(JSON.stringify({event:'telegram_webhook_not_ready',attempt,...(Number.isInteger(code)?{code}:{})}));
- if(attempt<3&&![400,401,403,404].includes(code))setTimeout(()=>void register(attempt+1),3000*attempt).unref();
- }
- };
- setImmediate(()=>void register());
- }
- return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,stopAlerts:()=>{clearInterval(groupTimer);alertWorker?.stop();marketing.stop()}};
+ startup=initializeTelegramBot(bot,{
+  webhookUrl,secret,register,eventPrefix:'telegram',allowedUpdates:['message','callback_query','edited_message'],
+  onIdentity(identity){
+   registeredBot=identity.username;
+   const checkGroup=async()=>{try{groupState=await staff.groupReadiness(identity.id)}catch{groupState='check_failed'}};
+   void checkGroup();
+   groupTimer=setInterval(()=>void checkGroup(),60000);
+   groupTimer.unref();
+   alertWorker=startStaffAlertWorker(db,staff.notifyNewOrder);
+   alertWorker.wake();
+   reminders=startStaffOrderReminders(db,()=>staffBotUsername.getTelegram?.()??bot.telegram);
+   customerNotices=startCustomerOrderNotices(db,bot.telegram,{publicOrigin:url});
+   cancelNotices=startCancellationNotices(db,(to,message)=>sendPrivateTelegramNotice(staffBotUsername.getTelegram?.()??bot.telegram,to,message));
+   marketing.start();
+  }
+ });
+ return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,async stopAlerts(){
+  startup.stop();staffBotUsername.stop?.();clearInterval(groupTimer);stopLiveSweep();stopWebhookSweep();marketing.stop();await Promise.all([alertWorker?.stop(),reminders?.stop(),customerNotices?.stop(),cancelNotices?.stop()]);
+ }};
 }
