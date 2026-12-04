@@ -1,6 +1,7 @@
 """Run against the isolated local QA service. No external requests."""
 import os
-from playwright.sync_api import sync_playwright
+import re
+from playwright.sync_api import expect, sync_playwright
 url = "http://127.0.0.1:38127"
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.environ.get("MAXFUN_CHROMIUM"), args=["--no-sandbox"])
@@ -248,7 +249,7 @@ with sync_playwright() as pw:
     buyer.get_by_label("Ism",exact=True).fill("QA VARIANT")
     buyer.get_by_label("Telefon",exact=True).fill("+998000000000")
     buyer.get_by_role("button",name="Buyurtma berish",exact=True).wait_for()
-    buyer.wait_for_function("document.querySelector('.mf-quoted-total strong')?.textContent?.replace(/\\s/g, '').includes('11000')")
+    expect(buyer.locator(".mf-quoted-total strong")).to_contain_text(re.compile(r"11\s*000"))
     buyer.get_by_role("button",name="Buyurtma berish").click()
     buyer.get_by_role("heading",name="Yangi",exact=True).wait_for()
     print("PASS one catalog card, four real variants and separate photos, exact variant checkout")
