@@ -5,6 +5,48 @@ import {activeTelegramStaff} from './staff-auth.js';
 
 const hash=value=>createHash('sha256').update(value).digest();
 
+// Identity and workers do not depend on whether this process owns webhook setup.
+export function initializeTelegramBot(bot,{webhookUrl,secret,allowedUpdates,register,eventPrefix,onIdentity}){
+ let identity=null,registered=false,stopped=false,retry;
+ const boot=async(attempt=1)=>{
+  if(stopped)return;
+  try{
+   if(!identity){
+    const info=await bot.telegram.getMe();
+    if(stopped)return;
+    if(!info?.is_bot||!/^[A-Za-z0-9_]{5,32}$/.test(info.username||''))throw Error('telegram_bot_identity_missing');
+    bot.botInfo=info;
+    onIdentity(info);
+    identity=info;
+   }
+   const existing=await bot.telegram.getWebhookInfo();
+   if(stopped)return;
+   registered=existing.url===webhookUrl;
+   if(!register)return;
+   if(existing.url&&!registered){
+    console.warn(JSON.stringify({event:eventPrefix+'_webhook_already_in_use'}));return;
+   }
+   // Refresh the shared secret and allowed updates, even for a matching URL.
+   await bot.telegram.setWebhook(webhookUrl,{secret_token:secret,allowed_updates:allowedUpdates,drop_pending_updates:false});
+   if(stopped)return;
+   registered=(await bot.telegram.getWebhookInfo()).url===webhookUrl;
+   if(!registered)throw Error('telegram_webhook_unconfirmed');
+   console.log(JSON.stringify({event:eventPrefix+'_webhook_ready'}));
+  }catch(error){
+   if(stopped)return;
+   registered=false;
+   const code=Number(error?.response?.error_code);
+   console.warn(JSON.stringify({event:eventPrefix+'_startup_check_failed',attempt,...(Number.isInteger(code)?{code}:{})}));
+   if(attempt<3&&![400,401,403,404].includes(code)){
+    retry=setTimeout(()=>void boot(attempt+1),3000*attempt);
+    retry.unref();
+   }
+  }
+ };
+ setImmediate(()=>void boot());
+ return {getWebhookRegistered:()=>registered,stop(){stopped=true;clearTimeout(retry);}};
+}
+
 export function mountDedicatedStaffBot(api,db,{
  token=process.env.STAFF_BOT_TOKEN,customerToken=process.env.BOT_TOKEN,
  sharedSecret=process.env.TELEGRAM_WEBHOOK_SECRET,publicOrigin=process.env.PUBLIC_BASE_URL,
@@ -34,25 +76,9 @@ export function mountDedicatedStaffBot(api,db,{
   try{await bot.handleUpdate(req.body);res.sendStatus(200)}
   catch{console.warn(JSON.stringify({event:'telegram_staff_update_failed'}));res.sendStatus(500)}
  });
- async function boot(attempt=1){
-  try{
-   const existing=await bot.telegram.getWebhookInfo();
-   if(existing.url&&existing.url!==webhookUrl){
-    console.warn(JSON.stringify({event:'telegram_staff_webhook_already_in_use'}));return;
-   }
-   const identity=await bot.telegram.getMe();
-   if(!identity?.is_bot||!/^[A-Za-z0-9_]{5,32}$/.test(identity.username||''))throw Error('staff_bot_identity_missing');
-   bot.botInfo=identity;
-   await bot.telegram.setWebhook(webhookUrl,{secret_token:secret,allowed_updates:['message','callback_query'],drop_pending_updates:false});
-   if((await bot.telegram.getWebhookInfo()).url!==webhookUrl)throw Error('staff_bot_webhook_unconfirmed');
-   username=identity.username;
-   console.log(JSON.stringify({event:'telegram_staff_webhook_ready'}));
-  }catch(e){
-   const code=Number(e?.response?.error_code);
-   console.warn(JSON.stringify({event:'telegram_staff_webhook_not_ready',attempt,...(Number.isInteger(code)?{code}:{})}));
-   if(attempt<3&&![400,401,403,404].includes(code))setTimeout(()=>void boot(attempt+1),3000*attempt).unref();
-  }
- }
- if(register)setImmediate(()=>void boot());
- return ()=>username;
+ const startup=initializeTelegramBot(bot,{
+  webhookUrl,secret,register,eventPrefix:'telegram_staff',allowedUpdates:['message','callback_query'],
+  onIdentity(identity){username=identity.username;}
+ });
+ return Object.assign(()=>username,startup);
 }

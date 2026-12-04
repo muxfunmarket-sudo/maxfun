@@ -1,5 +1,5 @@
 import {getStoreLocation} from './store-location.js';
-import {mountDedicatedStaffBot} from './telegram-staff-bot.js';
+import {initializeTelegramBot,mountDedicatedStaffBot} from './telegram-staff-bot.js';
 import {mountTelegramMarketing} from './telegram-marketing.js';
 import {listPublicOffers} from './catalog-offers.js';
 import {saveTelegramCustomer} from './telegram-profile.js';
@@ -34,24 +34,34 @@ export function verifyInitData(raw,token,now){
  const user=verifyInitDataUser(raw,token,now);
  return user?String(user.id):null;
 }
-export function mountTelegram(api,db,session){
+export function mountTelegram(api,db,session,{
+ token=process.env.BOT_TOKEN,secret=process.env.TELEGRAM_WEBHOOK_SECRET,url=process.env.PUBLIC_BASE_URL,
+ staffToken=process.env.STAFF_BOT_TOKEN,register=process.env.NODE_ENV==='production'&&process.env.TELEGRAM_REGISTER_WEBHOOK==='1',
+ marketingEnabled=process.env.TELEGRAM_MARKETING_ENABLED==='1',
+ makeBot=value=>new Telegraf(value),makeStaffBot
+}={}){
  api.post('/auth/telegram',async(req,res)=>{
- const user=verifyInitDataUser(req.body.initData,process.env.BOT_TOKEN);
+ const user=verifyInitDataUser(req.body.initData,token);
  if(!user)return res.status(401).json({error:'telegram_auth_failed'});
  await saveTelegramCustomer(db,user);
  await session(res,false,String(user.id));res.json({ok:true});
  });
- const token=process.env.BOT_TOKEN,secret=process.env.TELEGRAM_WEBHOOK_SECRET,url=process.env.PUBLIC_BASE_URL;
  const apkUrl=/^https:\/\/github\.com\/muxfunmarket-sudo\/maxfun\/releases\/download\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.apk$/.test(process.env.MAXFUN_APK_URL||'')?process.env.MAXFUN_APK_URL:null;
- const staffBotUsername=mountDedicatedStaffBot(api,db);
- let registeredBot=null,groupState='checking',groupTimer;
+ const staffBotUsername=mountDedicatedStaffBot(api,db,{
+  token:staffToken,customerToken:token,sharedSecret:secret,publicOrigin:url,register,makeBot:makeStaffBot
+ });
+ let registeredBot=null,groupState='checking',groupTimer,startup;
  api.get('/telegram/status',(_req,res)=>{
  res.set('Cache-Control','no-store');
- res.json(registeredBot?{ready:true,bot:registeredBot,staff_group:groupState,staff_bot:staffBotUsername(),...(apkUrl?{apk:apkUrl}:{})}:{ready:false});
+ res.json({
+  ready:!!registeredBot,webhook_registered:startup?.getWebhookRegistered()??false,
+  staff_webhook_registered:staffBotUsername.getWebhookRegistered?.()??false,
+  ...(registeredBot?{bot:registeredBot,staff_group:groupState,staff_bot:staffBotUsername(),...(apkUrl?{apk:apkUrl}:{})}:{})
  });
- if(!token||!secret||!url?.startsWith('https://'))return {};
- const bot=new Telegraf(token);
- const marketing=mountTelegramMarketing(bot,db,{loadOffers:listPublicOffers,publicOrigin:url,enabled:process.env.TELEGRAM_MARKETING_ENABLED==='1'});
+ });
+ if(!token||!secret||!url?.startsWith('https://'))return {stopAlerts:()=>staffBotUsername.stop?.()};
+ const bot=makeBot(token);
+ const marketing=mountTelegramMarketing(bot,db,{loadOffers:listPublicOffers,publicOrigin:url,enabled:marketingEnabled});
  const delivery=mountTelegramDelivery(bot,db);
  const staff=mountTelegramStaff(bot,db);
  let alertWorker;
@@ -147,36 +157,21 @@ export function mountTelegram(api,db,session){
  if(!timingSafeEqual(digest(req.get('X-Telegram-Bot-Api-Secret-Token')||''),digest(secret)))return res.sendStatus(403);
  await bot.handleUpdate(req.body);res.sendStatus(200);
  });
- if(process.env.NODE_ENV==='production'&&process.env.TELEGRAM_REGISTER_WEBHOOK==='1'){
  const webhookUrl=new URL('/api/v1/telegram/webhook',url).href;
- const register=async (attempt=1)=>{
- try{
- const existing=await bot.telegram.getWebhookInfo();
- if(existing.url&&existing.url!==webhookUrl){
- console.warn(JSON.stringify({event:'telegram_webhook_already_in_use'}));return;
- }
- const identity=await bot.telegram.getMe();
- if(!identity?.is_bot||!identity.username)throw new Error('telegram_bot_identity_missing');
- bot.botInfo=identity;
- await bot.telegram.setWebhook(webhookUrl,{secret_token:secret,allowed_updates:['message','callback_query','edited_message'],drop_pending_updates:false});
- const verified=await bot.telegram.getWebhookInfo();
- if(verified.url!==webhookUrl)throw new Error('telegram_webhook_wrong_origin');
- registeredBot=identity.username;
- const checkGroup=async()=>{try{groupState=await staff.groupReadiness(identity.id)}catch{groupState='check_failed'}};
- void checkGroup();
- groupTimer??=setInterval(()=>void checkGroup(),60000);
- groupTimer.unref();
- alertWorker??=startStaffAlertWorker(db,staff.notifyNewOrder);
- alertWorker.wake();
- marketing.start();
- console.log(JSON.stringify({event:'telegram_webhook_ready'}));
- }catch(e){
- const code=Number(e?.response?.error_code);
- console.warn(JSON.stringify({event:'telegram_webhook_not_ready',attempt,...(Number.isInteger(code)?{code}:{})}));
- if(attempt<3&&![400,401,403,404].includes(code))setTimeout(()=>void register(attempt+1),3000*attempt).unref();
- }
- };
- setImmediate(()=>void register());
- }
- return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,stopAlerts:()=>{clearInterval(groupTimer);alertWorker?.stop();marketing.stop()}};
+ startup=initializeTelegramBot(bot,{
+  webhookUrl,secret,register,eventPrefix:'telegram',allowedUpdates:['message','callback_query','edited_message'],
+  onIdentity(identity){
+   registeredBot=identity.username;
+   const checkGroup=async()=>{try{groupState=await staff.groupReadiness(identity.id)}catch{groupState='check_failed'}};
+   void checkGroup();
+   groupTimer=setInterval(()=>void checkGroup(),60000);
+   groupTimer.unref();
+   alertWorker=startStaffAlertWorker(db,staff.notifyNewOrder);
+   alertWorker.wake();
+   marketing.start();
+  }
+ });
+ return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,async stopAlerts(){
+  startup.stop();staffBotUsername.stop?.();clearInterval(groupTimer);marketing.stop();await alertWorker?.stop();
+ }};
 }
