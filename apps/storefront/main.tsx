@@ -20,7 +20,7 @@ import {Substitution,type Proposal,type OrderedLine} from './Substitution';
 import {CategorySelect,CatalogArt,ManageCatalog} from './CatalogSections';
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {CustomerNav,CustomerProfile,ShopEmpty,ShopIcon,ShopSkeleton,shopCategories,readLocale,readTheme,localeNames,translate,type CustomerScreen,type CustomerLocale,type CustomerTheme} from './CustomerUI';
+import {CustomerNav,CustomerProfile,ShopEmpty,ShopIcon,ShopSkeleton,MarketCategories,readLocale,readTheme,localeNames,translate,type CustomerScreen,type CustomerLocale,type CustomerTheme} from './CustomerUI';
 import './style.css';
 import './customer.css';
 import './checkout.css';
@@ -209,7 +209,7 @@ function App(){
    <div className="mf-search"><ShopIcon name="search"/><input type="search" autoComplete="off" aria-label={t('Qidirish','Поиск','Search')} placeholder={t('Mahsulot qidirish...','Найти товар...','Search products...')} value={q} onChange={e=>find(e.target.value)}/>
     {q&&<button type="button" aria-label={t('Qidiruvni tozalash','Очистить поиск','Clear search')} onClick={()=>find('')}><ShopIcon name="close"/></button>}
    </div>
-   <div className="catalog-categories mf-categories" aria-label={t('Mahsulot toifalari','Категории товаров','Product categories')}><button type="button" aria-pressed={!category} onClick={()=>filter('')}>{t('Barchasi','Все','All')}</button>{shopCategories.map(([key,uz,rus,en])=><button type="button" key={key} aria-pressed={category===key} onClick={()=>filter(key)}>{t(uz,rus,en)}</button>)}</div>
+   <MarketCategories locale={locale} selected={category} select={filter}/>
   </section>
   {catalogLoading?<ShopSkeleton label={t('Mahsulotlar yuklanmoqda','Загрузка товаров','Loading products')}/>:catalogError?<ShopEmpty icon="search" title={t('Katalog yuklanmadi','Не удалось загрузить каталог','Could not load the catalog')} description={t('Internet aloqasini tekshirib, qayta urining.','Проверьте интернет и попробуйте снова.','Check your internet connection and try again.')} action={t('Qayta urinish','Повторить','Try again')} onAction={refreshCatalog}/>:<>
   <div className="grid catalog-grid mf-catalog-grid">{products.map(p=>p.variants?.length?<VariantChooser key={p.id} product={p} ru={ru} locale={locale} money={money} photoUrl={photoUrl} placeholder={<CatalogArt category={p.category||'other'} sku={p.sku||''}/>}
