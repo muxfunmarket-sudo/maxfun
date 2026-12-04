@@ -12,6 +12,7 @@ import {DeliveryBusiness,DeliveryOrderCard,type OrderDelivery} from './DeliveryB
 import {Employees,OrderPayment,ReviewQueue} from './Business';
 import {request as api,initNative,tap,native,restoreNativeSession,clearNativeSession,saveNativeSession} from './native';
 import {NativeLink,OptionalPermissions} from './NativeLink';
+import {telegramLocationReady} from './location';
 import {App as NativeApp} from '@capacitor/app';
 import {CatalogImport} from './Import';
 import {QuickProduct} from './QuickProduct';
@@ -146,7 +147,7 @@ function App(){
  else await clearNativeSession();
  }finally{LL(false)}
  });return;}
- void run(async()=>{const launch=new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');if(launch){await api('auth/telegram',{initData:launch});window.history.replaceState(null,'',location.pathname)}else await api('session',{});await loadShop()});
+ void run(async()=>{const launch=new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');if(launch){await api('auth/telegram',{initData:launch});void telegramLocationReady.finally(()=>window.history.replaceState(null,'',location.pathname+location.search))}else await api('session',{});await loadShop()});
  },[]);
  useEffect(()=>{
   if(staff&&!canWork||!staff&&(screen!=='history'||native&&!linked))return;
@@ -192,7 +193,8 @@ function App(){
  <UpdateNotice locale={locale}/></main>;
  return <main className={staff?'business-shell':'customer-shell customer-polish'} data-theme={theme} data-resolved-theme={dark?'dark':'light'}><header><a className="mf-brand-link" href={staff?(native?"/":"/business"):"/"}><img src={staff?"/maxfun-business-mark.svg":"/maxfun-mark.svg"} alt="" width="40" height="40"/><b>MAXFUN</b></a><small>{staff?'BUSINESS':'MARKET · 24/7'}</small>
  {staff?<StaffPreferences locale={locale} theme={theme} onLocale={chooseLocale} onTheme={chooseTheme}/>:<button type="button" className="mf-language mf-language-icon" aria-label={t('Til sozlamalari','Настройки языка','Language settings')} onClick={()=>go('profile')}><ShopIcon name="globe"/><span>{locale.toUpperCase()}</span></button>}</header>
- {native&&!staff&&<><UpdateNotice locale={locale}/><OptionalPermissions ru={ru} locale={locale}/></>}
+ {native&&!staff&&<UpdateNotice locale={locale}/>}
+ {!staff&&<OptionalPermissions ru={ru} locale={locale} deliveryEnabled={deliveryOptions?.enabled??null}/>}
   {error&&<p role="alert">{error==='staff_not_appointed'?t('Do‘kon egasi bu Telegram hisobiga hali ruxsat bermagan.','Владелец ещё не дал этому аккаунту Telegram доступ.'):error==='order_claimed'?t('Bu buyurtmani boshqa xodim oldi.','Заказ уже взял другой сотрудник.'):t('Amal bajarilmadi. Qayta tekshiring.','Не удалось выполнить действие. Проверьте данные.','Something went wrong. Please try again.')}</p>}
  {staff?<><div className="staff-title"><div><small>{t('DO‘KON ISH JOYI','РАБОЧЕЕ ПРОСТРАНСТВО')}</small><h1>MAXFUN Business</h1></div>
  {logged&&<button className="staff-signout" onClick={()=>run(async()=>{try{await api('logout',{})}finally{if(native)await clearNativeSession();L('');SCG(false);H([]);QPay([])}})}>{t('Chiqish','Выйти')}</button>}</div>
