@@ -1,3 +1,4 @@
+import {getStoreLocation} from './store-location.js';
 import {mountDedicatedStaffBot} from './telegram-staff-bot.js';
 import {mountTelegramMarketing} from './telegram-marketing.js';
 import {listPublicOffers} from './catalog-offers.js';
@@ -67,6 +68,8 @@ export function mountTelegram(api,db,session){
   }
   buttons.push([{text:choose(ctx,'Telefon raqamni tasdiqlash','Подтвердить номер телефона'),callback_data:'verify-phone'}]);
   buttons.push([{text:choose(ctx,'Bot ichida buyurtma','Заказать в боте'),callback_data:'shop:menu'}]);
+  const {mapUrl}=getStoreLocation();
+  if(mapUrl)buttons.push([{text:choose(ctx,'Oken Market xaritada','Oken Market на карте'),url:mapUrl}]);
   buttons.push([{text:choose(ctx,'Haydovchilar','Водителям'),callback_data:'taxi:menu'}]);
   buttons.push([marketing.settingsButton(ctx)]);
   const staffButtons=await staff.welcomeButtons(ctx),dedicated=staffBotUsername();

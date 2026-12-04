@@ -41,6 +41,15 @@ test('delivery protects address, assigns one approved taxi and records completio
  const textOnly=(await getDeliveries(db,[textOnlyOrder],{staff:true})).get(textOnlyOrder);
  assert.equal(textOnly.store_lat,null);
  assert.equal(textOnly.address,'Test destination');
+ const oldPin=process.env.STORE_PUBLIC_COORDINATES;
+ t.after(()=>{if(oldPin===undefined)delete process.env.STORE_PUBLIC_COORDINATES;else process.env.STORE_PUBLIC_COORDINATES=oldPin});
+ process.env.STORE_PUBLIC_COORDINATES='40.25,71.25';
+ const withPin=await deliveryQuote(db,{mode:'delivery',address:'Test destination'});
+ assert.deepEqual([withPin.store_lat,withPin.store_lng],[40.25,71.25]);
+ assert.equal((await getDeliveries(db,[textOnlyOrder],{staff:true})).get(textOnlyOrder).store_lat,null);
+ process.env.STORE_PUBLIC_COORDINATES='999,71.25';
+ assert.equal((await deliveryQuote(db,{mode:'delivery',address:'Test destination'})).store_lat,null);
+ process.env.STORE_PUBLIC_COORDINATES='40.25,71.25';
  const disable=await req('/staff/delivery/settings',{enabled:false,store_address:'',store_lat:null,store_lng:null,fee:0});
  assert.equal(disable.status,200);
  assert.equal((await (await req('/delivery/options')).json()).enabled,false);

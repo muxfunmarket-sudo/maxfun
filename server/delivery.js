@@ -1,5 +1,6 @@
 import {guardOrderStaff} from './staff-dispatch.js';
 import {z} from 'zod';
+import {getStoreLocation} from './store-location.js';
 
 const lat=z.number().min(-90).max(90),lng=z.number().min(-180).max(180);
 const address=z.string().trim().max(400).refine(s=>!/[\u0000-\u001f\u007f]/.test(s));
@@ -17,9 +18,10 @@ function requireOwner(req){if(req.session?.role!=='owner')fail(403,'forbidden')}
 const settings=async db=>{
  const {configured,...state}=(await db.query('SELECT * FROM delivery_settings WHERE singleton')).rows[0];
  delete state.singleton;
+ const {lat:store_lat,lng:store_lng}=getStoreLocation();
  const starter=address.safeParse(process.env.DELIVERY_REQUESTS_STARTER_ADDRESS||'');
  return !configured&&!state.enabled&&!state.store_address&&state.store_lat==null&&starter.success&&starter.data
-  ? {...state,enabled:true,store_address:starter.data,fee:0}
+  ? {...state,enabled:true,store_address:starter.data,store_lat,store_lng,fee:0}
   : state;
 };
 const publicStatus=r=>({order_id:r.order_id,status:r.status,fee:r.fee,...(r.customer_pays_taxi?{customer_pays_taxi:true}:{})});

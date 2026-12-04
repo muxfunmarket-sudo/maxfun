@@ -1,3 +1,4 @@
+import {getStoreLocation} from './store-location.js';
 import {effectivePriceSql,mountPublicCatalogOffers,mountStaffCatalogOffers} from './catalog-offers.js';
 import {mountStaffDispatch,guardOrderStaff} from './staff-dispatch.js';
 import {mountDriverQr} from './driver-qr.js';
@@ -59,12 +60,7 @@ mountAndroidLink(api,db);
 mountAppUpdate(api);
 mountPublicCatalogOffers(api,db);
 api.get('/store/contact',(_req,res)=>{
- const place=String(process.env.STORE_PUBLIC_COORDINATES||'').trim();
- const pattern=/^(-?[0-9]{1,3}(?:\.[0-9]{1,8})?),(-?[0-9]{1,3}(?:\.[0-9]{1,8})?)$/;
- const match=pattern.exec(place);
- const mapUrl=match&&Math.abs(Number(match[1]))<=90&&Math.abs(Number(match[2]))<=180?
-  'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(match[1]+','+match[2]):null;
- const address=String(process.env.STORE_PUBLIC_ADDRESS||'').trim().slice(0,200);
+ const {address,mapUrl}=getStoreLocation();
  res.json({name:'Oken Market',phone:'+998910467712',...(address?{address}:{}),...(mapUrl?{mapUrl}:{})});
 });
 api.post('/session',async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
