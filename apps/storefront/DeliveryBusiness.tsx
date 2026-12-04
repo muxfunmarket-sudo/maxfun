@@ -40,7 +40,7 @@ export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
  async function save(){
   B(true);X('');M('');
   try{
-   if(enabled&&(!lat.trim()||!lng.trim()||!address.trim()))throw Error('incomplete');
+   if((enabled&&!address.trim())||Boolean(lat.trim())!==Boolean(lng.trim()))throw Error('incomplete');
    await api('staff/delivery/settings',{enabled,fee:0,store_lat:lat===''?null:Number(lat),store_lng:lng===''?null:Number(lng),store_address:address.trim()});
    M(t('Yetkazish sozlamalari saqlandi.','Настройки доставки сохранены.'));onSaved?.();
   }catch{X(t('Manzil va koordinatani tekshiring.','Проверьте адрес и координаты.'))}
@@ -58,7 +58,7 @@ export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
  }
  return <details className="staff-catalog" onToggle={e=>O(e.currentTarget.open)}><summary>{t('Yetkazish va haydovchilar','Доставка и водители')}</summary>
  <form onSubmit={e=>{e.preventDefault();if(!busy&&!loading)void save()}}><fieldset className="delivery-fieldset" disabled={loading||busy}>
- <p>{t('Do‘konda turganingizda GPS nuqtasini oling yoki koordinatalarni kiriting. Eski bot manzili avtomatik olinmagan.','Получите точку GPS в магазине или введите координаты. Адрес старого бота не импортирован.')}</p>
+ <p>{t('Yetkazishni yoqish uchun do‘kon manzilini yozing. Xarita tugmasi uchun do‘konda turganingizda GPS nuqtasini qo‘shing (ixtiyoriy).','Введите адрес магазина, чтобы включить доставку. Можно дополнительно добавить GPS-точку для ссылки на карту.')}</p>
  <label>{t('Do‘kon manzili va mo‘ljali','Адрес магазина и ориентир')}<input maxLength={240} value={address} onChange={e=>A(e.target.value)}/></label>
  <div className="delivery-coords"><label>{t('Kenglik (lat)','Широта (lat)')}<input type="number" min="-90" max="90" step="any" inputMode="decimal" value={lat} onChange={e=>L(e.target.value)}/></label><label>{t('Uzunlik (lng)','Долгота (lng)')}<input type="number" min="-180" max="180" step="any" inputMode="decimal" value={lng} onChange={e=>G(e.target.value)}/></label></div>
  <button type="button" onClick={current}>{t('Do‘kon GPS nuqtasini olish','Получить GPS магазина')}</button>

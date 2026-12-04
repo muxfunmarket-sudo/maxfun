@@ -16,8 +16,12 @@ export const shopCategories=[
  ['tea','Choy va qahva','Чай и кофе','Tea & coffee'],['fresh','Meva va sabzavot','Овощи и фрукты','Fruit & veg'],
  ['household','Uy-ro‘zg‘or','Для дома','Household'],['other','Boshqa','Другое','Other'],
 ] as const;
-type IconName=CustomerScreen|'search'|'close'|'back'|'next'|'check'|'globe'|'plus';
+type IconName=CustomerScreen|'search'|'close'|'back'|'next'|'check'|'globe'|'plus'|'taxi'|'cash'|'card'|'pin';
 const paths:Record<IconName,ReactNode>={
+ taxi:<><path d="m5 10 2-5h10l2 5M4 19v-2m16 2v-2M5 10h14a2 2 0 0 1 2 2v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4a2 2 0 0 1 2-2Z"/><path d="M7 13h1m8 0h1"/></>,
+ cash:<><rect x="2.5" y="5.5" width="19" height="13" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.5m11 0h.5"/></>,
+ card:<><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M3 10h18M7 15h4"/></>,
+ pin:<><path d="M19 10c0 5-7 10-7 10s-7-5-7-10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2"/></>,
  profile:<><circle cx="12" cy="8" r="3.1"/><path d="M5.2 20v-1.1a4.9 4.9 0 0 1 4.9-4.9h3.8a4.9 4.9 0 0 1 4.9 4.9V20"/></>,
  shop:<><path d="m3 10 9-7 9 7v10H3V10Z"/><path d="M9 20v-6h6v6"/></>,
  cart:<><path d="M2 4h3l2.6 11.5a1 1 0 0 0 1 .8H18a1 1 0 0 0 1-.8L21 7H6"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></>,

@@ -40,7 +40,7 @@ with sync_playwright() as pw:
     customer.get_by_role("button", name="Savat · 1").click()
     customer.get_by_label("Ism", exact=True).fill("QA CLICK")
     customer.get_by_label("Telefon").fill("+998000000000")
-    customer.get_by_label("To‘lov usuli").select_option("click")
+    customer.get_by_role("radio",name="CLICK orqali o‘tkazma",exact=True).check()
     customer.get_by_role("button", name="Tekshirish").click()
     customer.get_by_role("button", name="Buyurtmani tasdiqlash").click()
     customer.get_by_text("CLICK · Tovarlar tekshirilmoqda").wait_for()

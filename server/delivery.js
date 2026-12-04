@@ -5,7 +5,7 @@ const lat=z.number().min(-90).max(90),lng=z.number().min(-180).max(180);
 const address=z.string().trim().max(400).refine(s=>!/[\u0000-\u001f\u007f]/.test(s));
 const fee=z.number().int().min(0).max(10000000);
 const settingsSchema=z.object({enabled:z.boolean(),store_lat:lat.nullable(),store_lng:lng.nullable(),store_address:address,fee}).strict()
- .refine(v=>(v.store_lat===null)===(v.store_lng===null)&&(!v.enabled||(v.store_lat!==null&&v.store_address.length>0)));
+ .refine(v=>(v.store_lat===null)===(v.store_lng===null)&&(!v.enabled||v.store_address.length>0));
 export const shippingSchema=z.discriminatedUnion('mode',[
  z.object({mode:z.literal('pickup')}).strict(),
  z.object({mode:z.literal('delivery'),address:address.optional(),lat:lat.optional(),lng:lng.optional()}).strict(),
@@ -14,7 +14,14 @@ const tgId=v=>z.string().regex(/^[1-9]\d{0,15}$/).parse(String(v));
 const uuid=v=>z.uuid().parse(v);
 function fail(status,code){throw Object.assign(Error(code),{status,code})}
 function requireOwner(req){if(req.session?.role!=='owner')fail(403,'forbidden')}
-const settings=async db=>(await db.query('SELECT enabled,store_lat,store_lng,store_address,fee FROM delivery_settings WHERE singleton')).rows[0];
+const settings=async db=>{
+ const {configured,...state}=(await db.query('SELECT * FROM delivery_settings WHERE singleton')).rows[0];
+ delete state.singleton;
+ const starter=address.safeParse(process.env.DELIVERY_REQUESTS_STARTER_ADDRESS||'');
+ return !configured&&!state.enabled&&!state.store_address&&state.store_lat==null&&starter.success&&starter.data
+  ? {...state,enabled:true,store_address:starter.data,fee:0}
+  : state;
+};
 const publicStatus=r=>({order_id:r.order_id,status:r.status,fee:r.fee,...(r.customer_pays_taxi?{customer_pays_taxi:true}:{})});
 const staffStatus=r=>({...publicStatus(r),address:r.address,lat:r.lat,lng:r.lng,store_lat:r.store_lat,store_lng:r.store_lng,store_address:r.store_address,driver_id:r.driver_id==null?null:String(r.driver_id)});
 const driverStatus=r=>({...staffStatus(r),name:r.name,phone:r.phone,total:Number(r.total),collect_amount:r.payment_method==='click'?0:Number(r.total),payment_method:r.payment_method});
@@ -129,7 +136,7 @@ export function mountDeliveryStaff(api,db,notifyOffer){
  });
  api.post('/staff/delivery/settings',async(req,res)=>{
   requireOwner(req);const d=settingsSchema.parse(req.body);
-  const row=(await db.query(`UPDATE delivery_settings SET enabled=$1,store_lat=$2,store_lng=$3,store_address=$4,fee=$5 WHERE singleton
+  const row=(await db.query(`UPDATE delivery_settings SET enabled=$1,store_lat=$2,store_lng=$3,store_address=$4,fee=$5,configured=true WHERE singleton
    RETURNING enabled,store_lat,store_lng,store_address,fee`,[d.enabled,d.store_lat,d.store_lng,d.store_address,0])).rows[0];
   res.json(row);
  });

@@ -10,7 +10,7 @@ import {cancelDelivery,deliveryQuote,driverAccept,driverAdvance,driverFeed,drive
 test('delivery protects address, assigns one approved taxi and records completion once',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','026_customer_paid_taxi.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','026_customer_paid_taxi.sql','030_text_only_delivery_pickup.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  await db.exec(`INSERT INTO telegram_customers(id,phone) VALUES (100,'+998000000001'),(101,'+998000000002'),(102,NULL);
@@ -29,6 +29,23 @@ test('delivery protects address, assigns one approved taxi and records completio
  assert.equal(shippingSchema.safeParse({mode:'delivery',lat:40}).success,false);
  assert.equal(shippingSchema.safeParse({mode:'delivery',address:' '}).success,false);
  assert.deepEqual(await (await req('/delivery/options')).json(),{enabled:false,fee:0,customer_pays_taxi:true});
+ const oldStarter=process.env.DELIVERY_REQUESTS_STARTER_ADDRESS;
+ t.after(()=>{if(oldStarter===undefined)delete process.env.DELIVERY_REQUESTS_STARTER_ADDRESS;else process.env.DELIVERY_REQUESTS_STARTER_ADDRESS=oldStarter});
+ process.env.DELIVERY_REQUESTS_STARTER_ADDRESS='Test store near main road';
+ const noPin=await deliveryQuote(db,{mode:'delivery',address:'Test destination'});
+ assert.equal(noPin.store_address,'Test store near main road');
+ assert.equal(noPin.store_lat,null);
+ const textOnlyOrder=randomUUID();
+ await db.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status) VALUES($1,'customer',$2,'f','Test customer','+998000000009',500,'new')",[textOnlyOrder,randomUUID()]);
+ await db.transaction(tx=>saveDelivery(tx,textOnlyOrder,{mode:'delivery',address:'Test destination'},noPin));
+ const textOnly=(await getDeliveries(db,[textOnlyOrder],{staff:true})).get(textOnlyOrder);
+ assert.equal(textOnly.store_lat,null);
+ assert.equal(textOnly.address,'Test destination');
+ const disable=await req('/staff/delivery/settings',{enabled:false,store_address:'',store_lat:null,store_lng:null,fee:0});
+ assert.equal(disable.status,200);
+ assert.equal((await (await req('/delivery/options')).json()).enabled,false);
+ await assert.rejects(deliveryQuote(db,{mode:'delivery',address:'Test destination'}),{code:'delivery_unavailable'});
+
  await assert.rejects(deliveryQuote(db,shipping),{code:'delivery_unavailable'});
  const config={enabled:true,store_lat:41,store_lng:70,store_address:'Synthetic store',fee:5000};
  assert.equal((await req('/staff/delivery/settings',config,'operator')).status,403);

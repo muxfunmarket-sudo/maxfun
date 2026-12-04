@@ -20,6 +20,8 @@ import {createRoot} from 'react-dom/client';
 import {CustomerNav,CustomerProfile,ShopEmpty,ShopIcon,ShopSkeleton,shopCategories,readLocale,readTheme,localeNames,translate,type CustomerScreen,type CustomerLocale,type CustomerTheme} from './CustomerUI';
 import './style.css';
 import './customer.css';
+import './checkout.css';
+import {CheckoutPayment,type PaymentChoices} from './CheckoutChoices';
 type Product={id:string,name_uz:string,name_ru:string,price:number,available?:boolean,stock?:number,has_photo?:boolean,photo_id?:string,variants?:Variant[],category?:string,sample?:boolean,sku?:string};
 type Order={payment_status?:string,payment_method?:string,instructions?:string,rejection?:string,id:string,total:number,status:string,name?:string,phone?:string,items?:OrderedLine[],proposal?:Proposal|null,delivery?:OrderDelivery|null,claimed_by?:string|null,claimed_name?:string|null};
 type Line={id:string,quantity:number};
@@ -67,15 +69,20 @@ function App(){
  const staffOrderLocks=useRef(new Set<string>());
  const [updatingOrder,SO]=useState<string|null>(null);
  const [checkoutPending,CP]=useState(false),[checkoutError,CHE]=useState('');
- const [shipping,Ship]=useState<Shipping>({mode:'pickup'}),[deliveryOptions,DO]=useState<DeliveryOptions>({enabled:false,fee:0});
+ const [shipping,Ship]=useState<Shipping>({mode:'pickup'}),[deliveryOptions,DO]=useState<DeliveryOptions|null>(null);
  const canWork=['owner','operator','employee'].includes(logged),canCreate=['owner','employee','catalog'].includes(logged),canManage=['owner','catalog','cashier'].includes(logged);
  const activeOrders=orders.filter(o=>!['cancelled','collected'].includes(o.status)&&o.delivery?.status!=='delivered');
  const visibleOrders=staff&&orderFilter==='active'?activeOrders:orders;
  function updateShipping(value:Shipping){Ship(value);R(null);CHE('')}
- async function deliveryChoices(){try{DO(await api('delivery/options'))}catch{DO({enabled:false,fee:0})}}
+ async function refreshCheckoutOptions(){
+  await Promise.all([
+   api('delivery/options').then(value=>{DO(value);if(!value.enabled)Ship(current=>current.mode==='delivery'?{mode:'pickup'}:current)}).catch(()=>{}),
+   api('payment-options').then(value=>{CE(value);if(!value.click)M('cash')}).catch(()=>{}),
+  ]);
+ }
 
  useEffect(()=>initNative(()=>{if(staff&&staffTab!=='orders')ST('orders');else if(staff||screen==='shop')void NativeApp.minimizeApp();else S('shop')}),[screen,staffTab]);
- const [method,M]=useState('cash'),[clickEnabled,CE]=useState(false),[queue,QPay]=useState<{order_id:string,amount:number}[]>([]);
+ const [method,M]=useState('cash'),[paymentChoices,CE]=useState<PaymentChoices|null>(null),[queue,QPay]=useState<{order_id:string,amount:number}[]>([]);
  const entries=Object.values(cart);
  const items:Line[]=entries.map(({p,n})=>({id:p.id,quantity:n}));
  async function run(work:()=>Promise<void>){B(true);E('');try{await work()}catch(e){E(e instanceof Error?e.message:'error')}finally{B(false)}}
@@ -112,8 +119,7 @@ function App(){
  }
  async function loadShop(){
   await Promise.all([
-   deliveryChoices(),
-   api('payment-options').then(value=>CE(value.click)),
+   refreshCheckoutOptions(),
    history(),
    api('auth/profile').then(value=>{if(value&&typeof value.connected==='boolean'){PI(value);if(typeof value.display_name==='string')N(current=>current||value.display_name)}}).catch(()=>{}),
   ]);
@@ -136,6 +142,7 @@ function App(){
  function go(v:CustomerScreen){
   if(v!==screen){S(v);window.scrollTo({top:0,behavior:'instant'});}
   if(v==='history')void run(history);
+  if(v==='cart')void refreshCheckoutOptions();
  }
  const refreshCatalog=()=>{CL(true);CError(false);CR(v=>v+1)};
  function find(value:string){Q(value);O(0);CL(true);CError(false);if(value===q&&offset===0)CR(n=>n+1);}
@@ -210,7 +217,7 @@ function App(){
   checkoutLock.current=true;CP(true);CHE('');
   void (async()=>{
    try{
-    if(!review){R(await api('checkout/quote',{items,shipping}));return}
+    if(!review){R(await api('checkout/quote',{items,shipping}));requestAnimationFrame(()=>document.getElementById('mf-order-review')?.focus({preventScroll:false}));return}
     const payload={items,total:review.total,name,phone,payment_method:method,shipping};
     const serialized=JSON.stringify(payload);
     const last=storedObject('checkoutKey');const id=last?.payload===serialized?last.key:crypto.randomUUID();
@@ -225,8 +232,13 @@ function App(){
     CHE(code);
    }finally{checkoutLock.current=false;CP(false)}
   })();
- }}><h2>{t('Buyurtmani rasmiylashtirish','Оформление заказа','Checkout')}</h2><fieldset className="mf-checkout-fields" disabled={checkoutPending}><label>{t('Ism','Имя','Name')}<input autoComplete="name" required maxLength={100} value={name} onChange={e=>{N(e.target.value);R(null);CHE('')}}/></label><label>{t('Telefon','Телефон','Phone')}<input type="tel" autoComplete="tel" required pattern="[+]998[0-9]{9}" placeholder="+998" value={phone} onChange={e=>{F(e.target.value);R(null);CHE('')}}/></label>
- <DeliveryFields ru={ru} locale={locale} value={shipping} options={deliveryOptions} onChange={updateShipping}/>{clickEnabled&&<label>{t('To‘lov usuli','Способ оплаты','Payment method')}<select value={method} onChange={e=>{M(e.target.value);R(null);CHE('')}}><option value="cash">{t('Naqd','Наличные','Cash')}</option><option value="click">{t('CLICK orqali o‘tkazma','Перевод через CLICK','Manual transfer via CLICK')}</option></select></label>}</fieldset>{review&&<section className="mf-review" aria-live="polite"><h2>{(shipping.mode==='delivery'?t('Taxi orqali','Доставка на такси','Taxi delivery'):t('Olib ketish','Самовывоз','Pickup'))+' · '+(method==='click'?'CLICK':t('Naqd','Наличные','Cash'))}</h2>{review.lines.map(i=><p key={i.id}>{i.name} × {i.quantity} · {money(i.price*i.quantity)}</p>)}{review.customer_pays_taxi&&<p>{t('Taxi haqini haydovchiga alohida to‘laysiz. Jami summa faqat mahsulotlar uchun.','Такси оплачивается водителю отдельно. Итого только за товары.','Pay the taxi driver separately. The total is for goods only.')}</p>}{review.delivery_fee!==undefined&&!review.customer_pays_taxi&&<p>{t('Yetkazish haqi','Стоимость доставки','Delivery fee')}: {money(review.delivery_fee)}</p>}<strong>{t('Jami','Итого','Total')} {money(review.total)}</strong></section>}{checkoutError&&<p className="mf-checkout-error" role="alert">{({
+ }}><header className="mf-checkout-head"><span className="mf-choice-icon"><ShopIcon name="history"/></span><div><h2>{t('Buyurtmani rasmiylashtirish','Оформление заказа','Checkout')}</h2><p>{t('Qanday olasiz, kimga va qanday to‘laysiz.','Получение, контакты и оплата.','Delivery, contact details, and payment.')}</p></div></header>
+ <fieldset className="mf-checkout-fields" disabled={checkoutPending}>
+ <DeliveryFields ru={ru} locale={locale} value={shipping} options={deliveryOptions} onChange={updateShipping}/>
+ <fieldset className="mf-checkout-step"><legend><span className="mf-step-index">2</span>{t('Aloqa','Контакты','Contact details')}</legend>
+ <div className="mf-checkout-contact"><label>{t('Ism','Имя','Name')}<input autoComplete="name" required maxLength={100} value={name} onChange={e=>{N(e.target.value);R(null);CHE('')}}/></label><label>{t('Telefon','Телефон','Phone')}<input type="tel" autoComplete="tel" required pattern="[+]998[0-9]{9}" placeholder="+998" value={phone} onChange={e=>{F(e.target.value);R(null);CHE('')}}/></label></div>
+ </fieldset><CheckoutPayment locale={locale} delivery={shipping.mode==='delivery'} choices={paymentChoices} value={method} onChange={value=>{M(value);R(null);CHE('')}}/>
+ </fieldset>{review&&<section className="mf-review" tabIndex={-1} id="mf-order-review" aria-live="polite"><h2>{(shipping.mode==='delivery'?t('Taxi orqali','Доставка на такси','Taxi delivery'):t('Olib ketish','Самовывоз','Pickup'))+' · '+(method==='click'?'CLICK':t('Naqd','Наличные','Cash'))}</h2>{review.lines.map(i=><p key={i.id}>{i.name} × {i.quantity} · {money(i.price*i.quantity)}</p>)}{review.customer_pays_taxi&&<p>{t('Taxi haqini haydovchiga alohida to‘laysiz. Jami summa faqat mahsulotlar uchun.','Такси оплачивается водителю отдельно. Итого только за товары.','Pay the taxi driver separately. The total is for goods only.')}</p>}{review.delivery_fee!==undefined&&!review.customer_pays_taxi&&<p>{t('Yetkazish haqi','Стоимость доставки','Delivery fee')}: {money(review.delivery_fee)}</p>}<strong>{t('Jami','Итого','Total')} {money(review.total)}</strong></section>}{checkoutError&&<p className="mf-checkout-error" role="alert">{({
   product_unavailable:t('Savatdagi mahsulotlardan biri hozir sotuvda yo‘q. Savatni yangilang.','Одного из товаров уже нет в продаже. Обновите корзину.','An item in your cart is unavailable. Update your cart.'),
   price_changed:t('Narx o‘zgardi. Buyurtmani qayta tekshiring.','Цена изменилась. Проверьте заказ ещё раз.','The price changed. Review your order again.'),
   delivery_unavailable:t('Yetkazib berish vaqtincha ishlamayapti. Do‘kondan olib ketishni tanlang.','Доставка временно недоступна. Выберите самовывоз.','Delivery is temporarily unavailable. Choose pickup.'),
@@ -235,7 +247,7 @@ function App(){
   click_unavailable:t('CLICK hozir ishlamayapti. Naqd to‘lovni tanlang.','CLICK временно недоступен. Выберите наличные.','CLICK is unavailable. Choose cash.'),
   network:t('Internet aloqasini tekshiring va qayta urining.','Проверьте подключение к интернету и повторите попытку.','Check your internet connection and try again.'),
   offline:t('Internet aloqasi yo‘q. Ulangandan keyin qayta urining.','Нет подключения к интернету. Подключитесь и повторите попытку.','You’re offline. Reconnect and try again.'),
- } as Record<string,string>)[checkoutError]||t('Buyurtma bajarilmadi. Ma’lumotlarni tekshirib qayta urining.','Не удалось оформить заказ. Проверьте данные и попробуйте снова.','Could not place the order. Check your details and try again.')}</p>}<button type="submit" className="mf-checkout-primary" disabled={checkoutPending} aria-busy={checkoutPending}>{review?t('Buyurtmani tasdiqlash','Подтвердить заказ','Confirm order'):t('Tekshirish','Проверить','Review order')}</button></form>}</div>}
+ } as Record<string,string>)[checkoutError]||t('Buyurtma bajarilmadi. Ma’lumotlarni tekshirib qayta urining.','Не удалось оформить заказ. Проверьте данные и попробуйте снова.','Could not place the order. Check your details and try again.')}</p>}<div className="mf-checkout-footer"><div><small>{review?t('Tasdiqlangan summa','Проверенная сумма','Checked total'):t('Mahsulotlar summasi','Стоимость товаров','Items subtotal')}</small><strong>{money(review?.total??subtotal)}</strong></div><button type="submit" className="mf-checkout-primary" disabled={checkoutPending} aria-busy={checkoutPending}>{review?t('Buyurtmani tasdiqlash','Подтвердить заказ','Confirm order'):t('Tekshirish','Проверить','Review order')}<ShopIcon name="next"/></button></div></form>}</div>}
  {(staff&&canWork&&staffTab==='orders'||!staff&&screen==='history')&&<section className={staff?'staff-orders':'mf-view mf-history'}><div className={staff?'staff-section-heading':'mf-screen-title'}><h2>{staff?t('Buyurtmalar','Заказы','Orders'):t('Buyurtmalarim','Мои заказы','My orders')}</h2>{staff&&<button className="staff-secondary" onClick={()=>void run(history)}>{t('Yangilash','Обновить')}</button>}</div>
  {staff&&<div className="staff-filters" aria-label={t('Buyurtma filtri','Фильтр заказов')}><button aria-pressed={orderFilter==='active'} onClick={()=>OF('active')}>{t('Jarayonda','В работе')} · {activeOrders.length}</button><button aria-pressed={orderFilter==='all'} onClick={()=>OF('all')}>{t('Oxirgi buyurtmalar','Последние заказы')}</button></div>}
  {!visibleOrders.length&&(staff?<p>{t('Hozircha buyurtma yo‘q','Заказов пока нет','No orders yet')}</p>:busy?<ShopSkeleton label={t('Buyurtmalar yuklanmoqda','Загрузка заказов','Loading orders')}/>:<ShopEmpty icon="history" title={t('Hozircha buyurtma yo‘q','Заказов пока нет','No orders yet')} description={t('Buyurtma holati shu yerda ko‘rinadi.','Здесь будет статус ваших заказов.','Your order status will appear here.')}/>)}{visibleOrders.map(o=><article className={staff?'staff-order':'mf-order'} key={o.id}><small>#{o.id.slice(0,8)}</small><h2>{labels[o.status]}</h2>{!staff&&o.status==='new'&&<p>{t('Do‘kon buyurtmani tekshiryapti.','Магазин проверяет заказ.','The store is reviewing your order.')}</p>}{staff&&<><p>{o.name} · {o.phone}</p>{o.claimed_name&&<p>{t('Tayyorlovchi','Исполнитель')}: {o.claimed_name}</p>}{o.items?.map(i=><p key={i.name}>{i.name} × {i.quantity}</p>)}</>}<strong>{money(o.total)}</strong><>{o.delivery&&<DeliveryOrderCard ru={ru} locale={locale} staff={staff} delivery={o.delivery} orderId={o.id} ready={o.status==='ready'} refresh={history}/>}{!staff&&o.delivery&&['picked_up','onroad'].includes(o.delivery.status)&&<DeliveryLive ru={ru} orderId={o.id}/>}</><OrderPayment order={o} staff={staff} run={run} refresh={history}/><Substitution ru={ru} staff={staff} id={o.id} items={o.items} proposal={o.proposal} run={run} refresh={history} canPropose={o.status==='new'&&o.payment_method==='cash'}/>{staff&&(!o.payment_status||o.payment_status==='verified')&&['new','accepted','ready'].includes(o.status)&&<div className="staff-order-actions">{[({new:'accepted',accepted:'ready',ready:'collected'} as Record<string,string>)[o.status],...(o.payment_status?[]:['cancelled'])].filter(s=>!(o.delivery&&s==='collected')&&!(o.delivery&&s==='cancelled'&&!['requested','offered'].includes(o.delivery.status))).map(s=><button type="button" className={s==='cancelled'?'staff-order-secondary':'staff-order-primary'} disabled={busy||updatingOrder===o.id||(s!=='cancelled'&&o.proposal?.status==='pending')} aria-busy={updatingOrder===o.id} key={s} onClick={()=>{if(s==='cancelled'&&!confirm(t('Bu buyurtma bekor qilinsinmi?','Отменить этот заказ?')))return;void changeStaffOrder(o.id,s)}}>{labels[s]}</button>)}</div>}</article>)}</section>}</main>

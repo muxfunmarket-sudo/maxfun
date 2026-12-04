@@ -12,7 +12,10 @@ async function payment(tx,id){
  return result.rows[0];
 }
 export function mountPayments(api,db){
- api.get('/payment-options',(req,res)=>res.json({click:clickEnabled()&&(process.env.CLICK_REQUIRE_TELEGRAM!=='1'||!!req.session?.telegram_id)}));
+ api.get('/payment-options',(req,res)=>{
+  const setup=clickEnabled(),signedIn=process.env.CLICK_REQUIRE_TELEGRAM!=='1'||!!req.session?.telegram_id;
+  res.json({cash:true,click:setup&&signedIn,click_reason:!setup?'not_configured':!signedIn?'telegram_required':null});
+ });
  api.get('/staff/payments',async(req,res)=>{
  permit(req,'payments');
  res.json((await db.query("SELECT p.order_id,p.amount,p.status FROM payments p JOIN orders o ON o.id=p.order_id WHERE p.status='review' AND o.status<>'cancelled' ORDER BY o.created LIMIT 100")).rows);
