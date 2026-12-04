@@ -10,6 +10,7 @@ const apply=async(db,filename)=>db.exec(await readFile(new URL(filename,director
 test('customer cancellation protects ownership, paid and accepted orders, and replays once',async t=>{
  const db=new PGlite();t.after(()=>db.close());
  for(const file of (await readdir(directory)).sort())if(file.slice(0,3)<'038')await apply(db,file);
+ await db.exec("INSERT INTO telegram_customers(id,phone) VALUES (890030,'+998000000020'),(890031,'+998000000021')");
  await db.exec(`INSERT INTO sessions(digest,expires,telegram_id) VALUES ('buyer',now()+interval '1 day',890030),('other',now()+interval '1 day',890031),('same',now()+interval '1 day',890030)`);
  const product=randomUUID(),owner=randomUUID();
  await db.query("INSERT INTO products(id,sku,name_uz,name_ru,price,stock) VALUES($1,'QA-CANCEL','QA','QA',1200,5)",[product]);
