@@ -54,5 +54,5 @@ export function mountDedicatedStaffBot(api,db,{
   }
  }
  if(register)setImmediate(()=>void boot());
- return ()=>username;
+ return Object.assign(()=>username,{getTelegram:()=>username?bot.telegram:null});
 }
