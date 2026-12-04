@@ -8,3 +8,5 @@
 6. Aloqa uzilsa, savat va jo‘natilgan aniq shakl o‘zgarmaydi. Shu tab qayta yuklansa ham «Buyurtmani qayta tekshirish» o‘sha idempotency kaliti bilan o‘sha buyurtmani serverdan so‘raydi. Qurilma yoki tab boshqa bo‘lsa, buyurtmalar ro‘yxatini tekshirmasdan yangi buyurtma bermang.
 
 Tekshiruv: `npm run build`, `python scripts/mobile-quick-order.py` (oldindan qurilgan frontend + simulyatsiya qilingan backend), `bash scripts/mobile-check.sh` (ajratilgan lokal baza va brauzer). Sinovlarda haqiqiy buyurtma, Telegram xabari yoki to‘lov ishlatilmaydi.
+
+Tasdiqlangan Telegram identiteti yangi sessiya bilan ham ayni kalit va ayni buyurtmani qaytadan yuborsa, server oldingi javobni qaytaradi. Boshqa Telegram hisobiga javob yoki buyurtma ochilmaydi. Telefon raqami hisoblarni birlashtirmaydi. Mijoz yangi qurilmada avvalgi kalit bo‘lmasa «Buyurtmalarim»ni tekshirishi kerak.

@@ -36,9 +36,15 @@ export async function placeOrder(db,actor,input){
  const data=orderSchema.parse(input);
  const fingerprint=createHash('sha256').update(JSON.stringify(data)).digest('hex');
  return db.transaction(async tx=>{
-  const owner=(await tx.query('SELECT digest FROM sessions WHERE digest=$1 AND NOT staff AND expires>now() FOR UPDATE',[actor])).rows[0];
+  const owner=(await tx.query('SELECT digest,telegram_id FROM sessions WHERE digest=$1 AND NOT staff AND expires>now() FOR UPDATE',[actor])).rows[0];
   if(!owner)fail(401,'session_required');
-  const prior=(await tx.query('SELECT id,total,status,fingerprint FROM orders WHERE customer=$1 AND request_key=$2',[actor,data.key])).rows[0];
+  const telegram=owner.telegram_id;
+  // Different session rows of the same verified Telegram account can submit concurrently.
+  if(telegram!=null)await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('maxfun-order-account:'||$1,0))",[String(telegram)]);
+  const prior=(await (telegram==null
+   ?tx.query('SELECT id,total,status,fingerprint FROM orders WHERE customer=$1 AND request_key=$2',[actor,data.key])
+   :tx.query(`SELECT o.id,o.total,o.status,o.fingerprint FROM orders o JOIN sessions s ON s.digest=o.customer
+      WHERE NOT s.staff AND s.telegram_id=$1 AND o.request_key=$2 ORDER BY o.created,o.id LIMIT 1`,[telegram,data.key]))).rows[0];
   if(prior){
    if(prior.fingerprint!==fingerprint)fail(409,'key_conflict');
    return {id:prior.id,total:Number(prior.total),status:prior.status,created:false};
