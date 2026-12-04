@@ -3,6 +3,7 @@ import {calculateOrder,placeOrder} from './order-core.js';
 import {listPublicProducts} from './catalog.js';
 import {effectivePriceSql} from './catalog-offers.js';
 import {ownPhone} from './android-link.js';
+import {isAccurateAddressGps} from './delivery.js';
 
 const ID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const TG=/^[1-9]\d{0,15}$/;
@@ -18,7 +19,7 @@ const categories={
 };
 const displayCategories=Object.entries(categories).filter(([id])=>!['water','soft-drinks','juices'].includes(id));
 const isPrivate=c=>c.chat?.type==='private'&&String(c.chat.id)===String(c.from?.id)&&TG.test(String(c.from?.id));
-const say=(c,u,r)=>String(c.from?.language_code||'').startsWith('ru')?r:u;
+const say=(c,u,r,e)=>{const language=String(c.from?.language_code||'');return language.startsWith('ru')?r:language.startsWith('en')&&e?e:u;};
 const tidy=(v,n)=>String(v??'').replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/g,' ').trim().slice(0,n);
 const money=(c,a)=>Number(a).toLocaleString('ru-RU')+say(c,' so‘m',' сум');
 const rev=()=>randomBytes(6).toString('hex');
@@ -69,8 +70,10 @@ function results(c,d,rows){
 const returnLabel=c=>say(c,'Savatga qaytish','Вернуться в корзину');
 const phonePrompt=c=>[say(c,'Buyurtma uchun o‘z raqamingizni tugma orqali yuboring. Faqat o‘zingizning raqamingiz qabul qilinadi.','Отправьте свой номер кнопкой. Подтвердить можно только собственный номер.'),
  {reply_markup:{keyboard:[[{text:say(c,'O‘z raqamimni yuborish','Отправить мой номер'),request_contact:true}],[{text:returnLabel(c)}]],one_time_keyboard:true,resize_keyboard:true}}];
-const addressPrompt=c=>[say(c,'Lokatsiyani yuboring yoki mahalla, ko‘cha, uy va mo‘ljalni bitta xabarda yozing.','Отправьте геолокацию или напишите район, улицу, дом и ориентир одним сообщением.'),
- {reply_markup:{keyboard:[[{text:say(c,'Lokatsiyamni yuborish','Отправить геолокацию'),request_location:true}],[{text:returnLabel(c)}]],one_time_keyboard:true,resize_keyboard:true}}];
+const addressPrompt=(c,weak=false)=>[weak
+ ?say(c,'Lokatsiya yetarlicha aniq emas. Manzil va mo‘ljalni yozing.','Геолокация недостаточно точная. Введите адрес и ориентир.','The location is not accurate enough. Enter your address and a landmark.')
+ :say(c,'Aniq lokatsiyani yuboring yoki mahalla, ko‘cha, uy va mo‘ljalni bitta xabarda yozing.','Отправьте точную геолокацию или напишите район, улицу, дом и ориентир одним сообщением.','Send your precise location or enter your address and a landmark in one message.'),
+ {reply_markup:{keyboard:[[{text:say(c,'Lokatsiyamni yuborish','Отправить геолокацию','Send my location'),request_location:true}],[{text:returnLabel(c)}]],one_time_keyboard:true,resize_keyboard:true}}];
 const review=c=>say(c,'Naqd buyurtmani tasdiqlash','Подтверждение заказа наличными');
 function reviewCard(c,d){
  const q=d.quote;
@@ -88,7 +91,7 @@ async function phoneOf(tx,id){
  const phone=(await tx.query('SELECT phone FROM telegram_customers WHERE id=$1',[id])).rows[0]?.phone;
  return SHOP_PHONE.test(phone)?phone:null;
 }
-const recoverable=e=>['price_changed','product_unavailable','delivery_unavailable'].includes(e?.code||e?.message);
+const recoverable=e=>['price_changed','product_unavailable','delivery_unavailable','address_required'].includes(e?.code||e?.message);
 
 export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place=placeOrder}={}){
  const safe=fn=>async(ctx,next)=>{
@@ -125,6 +128,7 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
    return reviewCard(c,d);
   }catch(e){
    if(!recoverable(e))throw e;
+   if(e.code==='address_required'){d.phase='address';d.quote=null;d.shipping=null;return addressPrompt(c,true);}
    d.phase='cart';d.quote=null;d.shipping=null;
    return [say(c,'Buyurtma shartlari o‘zgardi. Savatni tekshiring yoki boshqa usulni tanlang.','Условия заказа изменились. Проверьте корзину или выберите другой способ получения.'),keyboard([[cartButton(c,d),resetButton(c,d)]])];
   }
@@ -218,9 +222,10 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
  },{expected:['search','address','phone']})));
  bot.on('location',safe((c,id)=>run(c,id,async(tx,d)=>{
   if(c.message.location.live_period)return; // Driver live updates are never a checkout address.
-  const {latitude:lat,longitude:lng}=c.message.location;
+  const {latitude:lat,longitude:lng,horizontal_accuracy:accuracy_m}=c.message.location;
   if(!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180)return {};
-  d.revision=rev();d.shipping={mode:'delivery',lat,lng};
+  if(!isAccurateAddressGps(accuracy_m))return {reply:addressPrompt(c,true)};
+  d.revision=rev();d.shipping={mode:'delivery',lat,lng,accuracy_m};
   return {reply:await showReview(tx,c,d),clear:true};
  },{expected:['address']})));
  bot.on('contact',safe((c,id)=>run(c,id,async(tx,d)=>{

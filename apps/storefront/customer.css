@@ -179,3 +179,5 @@ body:has(.customer-polish[data-resolved-theme=dark]){background:#171417;color:#f
 .customer-polish[data-resolved-theme=dark] .mf-checkout-error{background:#432929;color:#ffccbc;border-color:#8b5652}
 .customer-polish > header .mf-brand-link img,.customer-polish[data-resolved-theme=dark] > header .mf-brand-link img{width:40px;height:40px;filter:none}
 .customer-polish .mf-profile > header{display:block}
+
+.mf-order-cancel{min-height:44px;max-width:100%;margin:.35rem 0;padding:.55rem .8rem;border-radius:.75rem;border:1px solid currentColor;color:inherit;background:transparent;overflow-wrap:anywhere}

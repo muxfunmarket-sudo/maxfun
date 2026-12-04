@@ -1,3 +1,4 @@
+import {requestLimit} from './request-limits.js';
 import {randomBytes,randomInt,createHash} from 'node:crypto';
 import {z} from 'zod';
 import {getTelegramCustomerProfile,telegramDisplayName} from './telegram-profile.js';
@@ -43,13 +44,10 @@ export async function consumeAndroidLink(db,code,proof){
  });
 }
 export function mountAndroidLink(api,db){
- let starts=0;
- setInterval(()=>{starts=0},60000).unref();
- api.post('/auth/android/link',async(req,res)=>{
-  if(++starts>90)return res.status(429).json({error:'retry_later'});
+ api.post('/auth/android/link',requestLimit(12,req=>req.ip),async(req,res)=>{
   res.status(201).json(await startAndroidLink(db));
  });
- api.post('/auth/android/poll',async(req,res)=>{
+ api.post('/auth/android/poll',requestLimit(120,req=>req.ip),async(req,res)=>{
   const {code,proof}=z.object({code:codeSchema,proof:proofSchema}).strict().parse(req.body);
   res.json(await consumeAndroidLink(db,code,proof));
  });

@@ -1,6 +1,13 @@
 apply plugin: 'com.android.application'
 
 def staffBuild = providers.gradleProperty('maxfunStaff').orNull == 'true'
+def requireReleaseSigning = providers.gradleProperty('maxfunRequireSigning').orNull == 'true'
+def releaseSigningNames = ['MAXFUN_KEYSTORE_PATH', 'MAXFUN_STORE_PASSWORD', 'MAXFUN_KEY_ALIAS', 'MAXFUN_KEY_PASSWORD']
+def releaseSigning = releaseSigningNames.collectEntries { [(it): providers.environmentVariable(it).orNull] }
+def releaseSigningReady = releaseSigningNames.every { releaseSigning[it] }
+if (requireReleaseSigning && (!releaseSigningReady || !file(releaseSigning['MAXFUN_KEYSTORE_PATH']).isFile())) {
+    throw new GradleException('MAXFUN release signing is required but not configured')
+}
 
 android {
     namespace = "uz.maxfun.market"
@@ -24,8 +31,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (releaseSigningReady) {
+                storeFile file(releaseSigning['MAXFUN_KEYSTORE_PATH'])
+                storePassword releaseSigning['MAXFUN_STORE_PASSWORD']
+                keyAlias releaseSigning['MAXFUN_KEY_ALIAS']
+                keyPassword releaseSigning['MAXFUN_KEY_PASSWORD']
+            }
+        }
+    }
     buildTypes {
         release {
+            debuggable false
+            if (releaseSigningReady) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

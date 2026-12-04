@@ -47,7 +47,7 @@
 .payment-review-heading{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid #eedfd4;padding-bottom:8px}
 .payment-review-heading small,.payment-review-heading strong{display:block}
 .payment-receipt{margin:9px 0}
-.workflow-receipt-link{display:inline-flex;align-items:center;min-height:44px;padding:7px 11px;background:#fff1e3;color:#603213;border-radius:11px;border:1px solid #ecd7c5;font-weight:650}
+.payment-receipt-preview{display:block;max-width:100%;max-height:70vh;object-fit:contain;border-radius:11px;margin:9px auto 0}
 .payment-verify-fields{display:grid;gap:0 11px}
 .payment-reject{margin-top:14px;padding-top:6px;border-top:1px dashed #e3ccba}
 .workflow-danger{background:#fff0ea;color:#8b271f;border:1px solid #f1d1c5}

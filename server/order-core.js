@@ -17,7 +17,9 @@ async function goods(db,items,lock){
  const byId=new Map(items.map(item=>[item.id.toLowerCase(),item.quantity]));
  const {rows}=await db.query(`SELECT p.id,p.name_uz,${effectivePriceSql('p')} AS price,p.sample,p.available FROM products p
   WHERE id=ANY($1::uuid[]) AND archived_at IS NULL ORDER BY id${lock?' FOR SHARE OF p':''}`,[[...byId.keys()]]);
- if(rows.length!==items.length||rows.some(p=>p.sample||!p.available))fail(409,'product_unavailable');
+ const available=new Set(rows.filter(p=>!p.sample&&p.available).map(p=>p.id));
+ const ids=[...byId.keys()].filter(id=>!available.has(id));
+ if(ids.length)throw Object.assign(Error('product_unavailable'),{status:409,code:'product_unavailable',ids});
  const lines=rows.map(p=>({id:p.id,quantity:byId.get(p.id),name:p.name_uz,price:p.price}));
  // Catalog price, cart size and per-line quantity caps keep the integer sum safely below MAX_SAFE_INTEGER.
  return {lines,total:lines.reduce((n,x)=>n+x.price*x.quantity,0)};
@@ -41,6 +43,10 @@ export async function placeOrder(db,actor,input){
    if(prior.fingerprint!==fingerprint)fail(409,'key_conflict');
    return {id:prior.id,total:Number(prior.total),status:prior.status,created:false};
   }
+  // Session row handles same-session concurrency; the advisory lock also serializes the same phone across sessions.
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('maxfun-order-phone:'||$1,0))",[data.phone]);
+  const active=(await tx.query("SELECT 1 FROM orders WHERE status='new' AND (customer=$1 OR phone=$2) LIMIT 3",[actor,data.phone])).rows;
+  if(active.length>=3)fail(429,'open_order_limit');
   if(data.payment_method==='click'&&!clickEnabled())fail(503,'click_unavailable');
   const shipping=await deliveryQuote(tx,data.shipping);
   const base=await goods(tx,data.items,true);

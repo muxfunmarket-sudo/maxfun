@@ -61,7 +61,25 @@ with sync_playwright() as pw:
         customer.get_by_role("button",name="Chekni yuborish").click()
         customer.get_by_text("CLICK · To‘lov tekshirilmoqda").wait_for()
         operator.get_by_role("button",name="Yangilash",exact=True).click()
-        operator.get_by_role("link",name="Chekni ochish").wait_for()
+        preview = operator.get_by_role("button", name="Chekni ochish", exact=True)
+        preview.wait_for(timeout=5000)
+        assert not operator.locator(".payment-receipt a[target='_blank']").count()
+        open_pages = len(operator.context.pages)
+        with operator.expect_response(lambda r: "/receipt?view=inline" in r.url) as pending_receipt:
+            preview.click()
+        response = pending_receipt.value
+        assert response.ok
+        assert response.headers.get("cache-control") == "no-store"
+        request_headers = response.request.all_headers()
+        assert "maxfun=" in request_headers.get("cookie", "")
+        assert "authorization" not in request_headers
+        assert customer.request.get(response.url).status == 403
+        image = operator.get_by_role("img", name="To‘lov cheki", exact=True)
+        image.wait_for()
+        operator.wait_for_function("(img) => img.complete && img.naturalWidth > 0", arg=image.element_handle())
+        assert len(operator.context.pages) == open_pages
+        operator.get_by_role("button", name="Chekni yopish", exact=True).click()
+        image.wait_for(state="detached")
     upload(b"abc")
     operator.get_by_label("Rad etish sababi").fill("QA check again")
     operator.get_by_role("button",name="Chekni rad etish").click()
@@ -76,7 +94,7 @@ with sync_playwright() as pw:
     operator.get_by_text("CLICK · To‘lov tasdiqlandi").wait_for()
     customer.get_by_role("button",name="Buyurtmalarim").click()
     customer.get_by_text("CLICK · To‘lov tasdiqlandi").wait_for()
-    print("PASS mobile CLICK stock approval, receipt, rejection, replacement, manual verification and customer status")
+    print("PASS mobile CLICK stock approval, cookie-only in-page receipt preview, rejection, replacement, manual verification and customer status")
     operator.get_by_role("button",name="Mahsulot qo‘shish",exact=True).click()
     operator.get_by_label("Mahsulot nomi").fill("QA telefon mahsuloti")
     operator.get_by_label("Narxi (so‘m)").fill("9200")
@@ -149,11 +167,19 @@ with sync_playwright() as pw:
     customer.get_by_label("Ism",exact=True).fill("QA DELIVERY")
     customer.get_by_label("Telefon").fill("+998000000000")
     customer.get_by_role("radio",name="Taxi orqali yetkazish",exact=True).check()
-    customer.get_by_label("Manzil va mo‘ljal").fill("QA manual landmark")
+    address = customer.get_by_label("Manzil va mo‘ljal")
     customer.context.grant_permissions(["geolocation"],origin=url)
+    customer.context.set_geolocation({"latitude":40.1,"longitude":71.1,"accuracy":250})
+    customer.get_by_role("button",name="Joylashuvimni belgilash").click()
+    customer.get_by_text("Joylashuv taxminiy. Manzilni ham yozing. (±250 m)",exact=True).wait_for()
+    assert address.get_attribute("required") is not None
+    customer.get_by_role("button",name="Tekshirish").click()
+    assert not address.evaluate("(el) => el.validity.valid")
+    assert not customer.locator(".mf-review").count()
+    address.fill("QA manual landmark")
     customer.context.set_geolocation({"latitude":40.1,"longitude":71.1,"accuracy":20})
     customer.get_by_role("button",name="Joylashuvimni belgilash").click()
-    customer.get_by_text("Joylashuv belgilandi",exact=True).wait_for()
+    customer.get_by_text("Joylashuv belgilandi (±20 m)",exact=True).wait_for()
     customer.get_by_role("button",name="Tekshirish").click()
     customer.get_by_text("Jami summa faqat mahsulotlar uchun.",exact=False).wait_for()
     review_total=customer.locator(".mf-review > strong").inner_text()
@@ -242,7 +268,7 @@ with sync_playwright() as pw:
     buyer.get_by_role("button",name="Home",exact=True).click()
     buyer.get_by_role("heading",name="Offers",exact=True).wait_for()
     assert buyer.get_by_text("Oken Market",exact=True).is_visible()
-    assert buyer.get_by_role("link",name="Call store +998 91 046 77 12").get_attribute("href")=="tel:+998910467712"
+    assert buyer.get_by_role("link",name="Call store +998000000099").get_attribute("href")=="tel:+998000000099"
     assert not buyer.get_by_text("Bugun nima xarid qilamiz?",exact=True).count()
     assert not buyer.get_by_role("button",name="Log out",exact=True).count()
     operator.get_by_role("button",name="Boshqaruv",exact=True).click()

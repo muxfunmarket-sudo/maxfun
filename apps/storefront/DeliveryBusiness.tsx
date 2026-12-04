@@ -1,10 +1,11 @@
 import React,{useEffect,useState} from 'react';
 import {request as api} from './native';
 import {DriverQr} from './DriverQr';
+import './delivery-management.css';
 
-type Driver={telegram_id:string,name:string,approved:boolean};
+type Driver={telegram_id:string,name:string,approved:boolean,phone?:string|null,username?:string|null};
 type Settings={enabled:boolean,fee:number,store_address:string,store_lat:number|null,store_lng:number|null};
-export type OrderDelivery={status:string,fee:number,customer_pays_taxi?:boolean,address?:string|null,lat?:number|null,lng?:number|null,store_address?:string|null,store_lat?:number|null,store_lng?:number|null,driver_id?:string|null,driver_name?:string|null};
+export type OrderDelivery={status:string,fee:number,customer_pays_taxi?:boolean,address?:string|null,lat?:number|null,lng?:number|null,store_address?:string|null,store_lat?:number|null,store_lng?:number|null,driver_id?:string|null,driver_name?:string|null,driver_phone_masked?:string|null,offer_expires_at?:string,offer_expired?:boolean};
 const label=(status:string,ru:boolean)=>({
  requested:ru?'Ожидает подтверждения':'Do‘kon tasdiqlashi kutilmoqda',
  offered:ru?'Предложено водителям':'Haydovchilarga taklif yuborildi',
@@ -23,8 +24,8 @@ function point(lat:unknown,lng:unknown){
 }
 function mapUrl(loc:string){return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(loc)}
 
-export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
- const t=(uz:string,rus:string)=>ru?rus:uz;
+export function DeliveryBusiness({ru,locale,onSaved}:{ru:boolean,locale?:'uz'|'ru'|'en',onSaved?:()=>void}){
+ const t=(uz:string,rus:string,en=uz)=>locale==='en'?en:ru?rus:uz;
  const [open,O]=useState(false),[enabled,E]=useState(false),[address,A]=useState(''),[lat,L]=useState(''),[lng,G]=useState('');
  const [drivers,D]=useState<Driver[]>([]),[busy,B]=useState(false),[loading,W]=useState(true),[message,M]=useState(''),[error,X]=useState('');
  async function load(){
@@ -68,22 +69,43 @@ export function DeliveryBusiness({ru,onSaved}:{ru:boolean,onSaved?:()=>void}){
  <button disabled={busy}>{t('Yetkazishni saqlash','Сохранить доставку')}</button></fieldset></form>
  <h3>{t('Haydovchilar','Водители')}</h3><p>{t('Haydovchi maxfunmarket_bot’ga /driver yuboradi. Faqat siz tasdiqlagan haydovchilarga taklif boradi.','Водитель отправляет /driver боту maxfunmarket_bot. Предложения получают только одобренные водители.')}</p>
  <button onClick={()=>void load()} disabled={busy}>{t('Haydovchilarni yangilash','Обновить водителей')}</button>
- {drivers.map(driver=><article key={driver.telegram_id}><p>{driver.name} · {driver.approved?t('Tasdiqlangan','Одобрен'):t('Kutilmoqda','Ожидает')}</p><button disabled={busy} onClick={()=>void approve(driver)}>{driver.approved?t('Ruxsatni bekor qilish','Отозвать допуск'):t('Haydovchini tasdiqlash','Одобрить водителя')}</button></article>)}
+ {drivers.map(driver=><article key={driver.telegram_id}><p>{driver.name} · {driver.approved?t('Tasdiqlangan','Одобрен','Approved'):t('Kutilmoqda','Ожидает','Pending')}</p>
+ <p style={{overflowWrap:'anywhere'}}>{t('Tasdiqlangan telefon','Подтверждённый телефон','Verified phone')}: {driver.phone??'—'}<br/>Telegram ID: {driver.telegram_id}{driver.username&&<><br/>@{driver.username}</>}</p><button disabled={busy} onClick={()=>void approve(driver)}>{driver.approved?t('Ruxsatni bekor qilish','Отозвать допуск'):t('Haydovchini tasdiqlash','Одобрить водителя')}</button></article>)}
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}</details>;
 }
 
-export function DeliveryOrderCard({ru,locale,staff,delivery,orderId,ready,refresh}:{ru:boolean,locale?:'uz'|'ru'|'en',staff:boolean,delivery:OrderDelivery,orderId:string,ready:boolean,refresh:()=>Promise<void>}){
+export function DeliveryOrderCard({ru,locale,staff,delivery,orderId,ready,refresh,canManage=false}:{ru:boolean,canManage?:boolean,locale?:'uz'|'ru'|'en',staff:boolean,delivery:OrderDelivery,orderId:string,ready:boolean,refresh:()=>Promise<void>}){
  const t=(uz:string,rus:string,en=uz)=>locale==='en'?en:ru?rus:uz;
  const [busy,B]=useState(false),[message,M]=useState(''),[error,E]=useState('');
+ const [deadline,P]=useState<string|null>(null);
+ useEffect(()=>{
+  if(!staff||!delivery.offer_expires_at||delivery.status!=='offered')return;
+  const at=delivery.offer_expires_at;
+  const timer=window.setTimeout(()=>P(at),Math.max(0,Date.parse(at)-Date.now()));
+  return ()=>window.clearTimeout(timer);
+ },[staff,delivery.offer_expires_at,delivery.status]);
+ const expired=delivery.status==='offered'&&(delivery.offer_expired||!!(deadline&&deadline===delivery.offer_expires_at));
+ async function release(){
+  if(!confirm(t('Haydovchini bo‘shatib, boshqa haydovchilarga taklif yuborasizmi?','Снять водителя и предложить заказ другим?','Release this driver and offer the order to others?')))return;
+  B(true);E('');M('');
+  try{
+   const result=await api('staff/orders/'+encodeURIComponent(orderId)+'/delivery/release',{});
+   M(result.notified
+    ?t('Haydovchi bo‘shatildi. Yangi taklif 15 daqiqa amal qiladi.','Водитель снят. Новое предложение действует 15 минут.','Driver released. The new offer lasts 15 minutes.')
+    :t('Haydovchi bo‘shatildi. Bot orqali xabar yuborilgani tasdiqlanmadi.','Водитель снят. Уведомление через бота не подтверждено.','Driver released. Bot notification could not be confirmed.'));
+   await refresh();
+  }catch{E(t('Haydovchini bo‘shatib bo‘lmadi. Buyurtma holatini tekshiring.','Не удалось снять водителя. Проверьте статус заказа.','Could not release the driver. Check the order status.'))}
+  finally{B(false)}
+ }
  async function offer(){
   B(true);E('');M('');
   try{
    const r=await api('staff/orders/'+orderId+'/delivery/offer',{});
    const sent=typeof r.notified==='number'?r.notified:typeof r.sent==='number'?r.sent:undefined;
-   M(r.notified===false||sent===0||r.notification_failed?t('Taklif navbatda. Haydovchi botda /driver orqali ko‘ra oladi.','Предложение в списке. Водитель увидит его через /driver.'):t('Taxi taklifi ochildi.','Предложение для водителей открыто.'));
+   M(r.notified===false||sent===0||r.notification_failed?t('Taklif navbatda. Haydovchi botda /driver orqali ko‘ra oladi.','Предложение в списке. Водитель увидит его через /driver.','The offer is listed for drivers under /driver.'):t('Taxi taklifi ochildi.','Предложение для водителей открыто.','The taxi offer is open.'));
    await refresh();
   }catch(e){
-   E(e instanceof Error&&e.message==='no_approved_drivers'?t('Avval /driver orqali ariza bergan haydovchini tasdiqlang.','Сначала одобрите водителя, подавшего заявку через /driver.'):t('Taxi taklifi ochilmadi. Holatni tekshiring.','Не удалось открыть предложение. Проверьте статус.'));
+   E(e instanceof Error&&e.message==='no_approved_drivers'?t('Avval /driver orqali ariza bergan haydovchini tasdiqlang.','Сначала одобрите водителя, подавшего заявку через /driver.','First approve a driver who applied through /driver.'):t('Taxi taklifi ochilmadi. Holatni tekshiring.','Не удалось открыть предложение. Проверьте статус.','Could not open the offer. Check the order status.'));
   }finally{B(false)}
  }
  const buyer=point(delivery.lat,delivery.lng),shop=point(delivery.store_lat,delivery.store_lng);
@@ -93,9 +115,11 @@ export function DeliveryOrderCard({ru,locale,staff,delivery,orderId,ready,refres
  {delivery.address&&<p>{t('Mijoz manzili','Адрес клиента')}: {delivery.address}</p>}
  {delivery.store_address&&<p>{t('Do‘kon manzili','Адрес магазина')}: {delivery.store_address}</p>}
  <div className="proposal-actions">{shop&&<a href={mapUrl(shop)} target="_blank" rel="noopener noreferrer">{t('Do‘kon xaritada','Магазин на карте')}</a>}{buyer&&<a href={mapUrl(buyer)} target="_blank" rel="noopener noreferrer">{t('Mijoz nuqtasi','Точка клиента')}</a>}</div>
- {delivery.driver_name&&<p>{t('Haydovchi','Водитель')}: {delivery.driver_name}</p>}
- {delivery.status==='requested'&&<button onClick={()=>void offer()} disabled={!ready||busy}>{t('Haydovchilarga taklif qilish','Предложить водителям')}</button>}
- <DriverQr ru={ru} staff={staff} orderId={orderId} status={delivery.status} ready={ready}/>
+ {delivery.driver_name&&<p>{t('Haydovchi','Водитель','Driver')}: {delivery.driver_name}{delivery.driver_phone_masked&&<> · {delivery.driver_phone_masked}</>}</p>}
+ {expired&&<p role="status">{t('Taxi taklifining muddati tugadi. Yangi taklif yuborishingiz mumkin.','Срок предложения истёк. Можно отправить новое.','The taxi offer expired. You can send a new one.')}</p>}
+ {(delivery.status==='requested'||(expired&&canManage))&&<button type="button" className="staff-taxi-action" onClick={()=>void offer()} disabled={!ready||busy}>{t('Haydovchilarga taklif qilish','Предложить водителям','Offer to drivers')}</button>}
+ {canManage&&delivery.status==='assigned'&&<button type="button" className="staff-secondary staff-taxi-action" onClick={()=>void release()} disabled={!ready||busy}>{t('Haydovchini almashtirish','Заменить водителя','Replace driver')}</button>}
+ <DriverQr ru={ru} staff={staff} orderId={orderId} status={delivery.status} ready={ready&&!expired}/>
  {delivery.status==='requested'&&!ready&&<p>{t('Avval buyurtmani «Tayyor» qiling.','Сначала отметьте заказ готовым.')}</p>}
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
  </>}</aside>;
