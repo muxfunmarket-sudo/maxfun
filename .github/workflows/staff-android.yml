@@ -1,19 +1,17 @@
 name: Build private MAXFUN Business APK
 on:
-  push:
-    branches: [codex/maxfun]
-    paths:
-      - 'apps/**'
-      - 'capacitor.config.json'
-      - '.github/workflows/staff-android.yml'
-      - 'server/staff-apk.js'
-      - 'package*.json'
   workflow_dispatch:
+    inputs:
+      publish_private:
+        description: Confirm the owner approved replacing the private staff APK
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 jobs:
   private-apk:
-    if: github.repository == 'muxfunmarket-sudo/maxfun' && github.ref == 'refs/heads/codex/maxfun'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_private && github.repository == 'muxfunmarket-sudo/maxfun' && github.ref == 'refs/heads/codex/maxfun'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -50,6 +48,7 @@ jobs:
           base="$ANDROID_HOME/build-tools/36.0.0"
           apk="$RUNNER_TEMP/MAXFUN-Business-1.0.3.apk"
           cp apps/android/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          : "${STAFF_APK_KEYSTORE_B64:?A persistent staff key is required for private distribution}"
           if [[ -n "$STAFF_APK_KEYSTORE_B64" ]]; then
             : "${STAFF_APK_STORE_PASSWORD:?Missing store password}"
             : "${STAFF_APK_KEY_PASSWORD:?Missing key password}"
@@ -59,8 +58,6 @@ jobs:
             printf '%s' "$STAFF_APK_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/business.keystore"
             "$base/apksigner" sign --ks "$RUNNER_TEMP/business.keystore" --ks-key-alias "$STAFF_APK_KEY_ALIAS" \
               --ks-pass env:STAFF_APK_STORE_PASSWORD --key-pass env:STAFF_APK_KEY_PASSWORD "$apk"
-          else
-            echo "::warning::Debug certificate changes on fresh runners; Android may require reinstalling the next build."
           fi
           "$base/apksigner" verify "$apk"
           "$base/aapt2" dump badging "$apk" > "$RUNNER_TEMP/staff-badging.txt"

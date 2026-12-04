@@ -26,6 +26,8 @@ jobs:
       VITE_API_BASE_URL: ${{ vars.MAXFUN_RELEASE_API_ORIGIN }}
       VITE_MAXFUN_APP: ${{ matrix.variant }}
       MAXFUN_EXPECTED_PACKAGE: ${{ matrix.package }}
+      MAXFUN_RELEASE_VERSION: ${{ vars.MAXFUN_RELEASE_VERSION }}
+      MAXFUN_RELEASE_VERSION_CODE: ${{ vars.MAXFUN_RELEASE_VERSION_CODE }}
     outputs:
       customerSignerSha256: ${{ steps.verify.outputs.customerSignerSha256 }}
       staffSignerSha256: ${{ steps.verify.outputs.staffSignerSha256 }}
@@ -85,13 +87,15 @@ jobs:
           digest="$(bash scripts/verify-android-release.sh "$tools" "$apk" "$MAXFUN_EXPECTED_PACKAGE" "$MAXFUN_SIGNER_SHA256")"
           printf '%sSignerSha256=%s\n' "$VITE_MAXFUN_APP" "$digest" >> "$GITHUB_OUTPUT"
           printf 'Verified %s signing certificate SHA-256: `%s`\n' "$MAXFUN_EXPECTED_PACKAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          badging="$("$tools/aapt2" dump badging "$apk")"
+          version="$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" <<< "$badging")"
+          code="$(sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p" <<< "$badging")"
+          [[ "$version" == "$MAXFUN_RELEASE_VERSION" && "$code" == "$MAXFUN_RELEASE_VERSION_CODE" ]]
           if [[ "$VITE_MAXFUN_APP" == customer ]]; then
-            badging="$("$tools/aapt2" dump badging "$apk")"
-            version="$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" <<< "$badging")"
-            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
             mkdir -p verified
             cp "$apk" "verified/MAXFUN-v$version.apk"
             printf '%s\n' "$digest" > "verified/MAXFUN-v$version-cert.sha256"
+            (cd verified && sha256sum "MAXFUN-v$version.apk" > "MAXFUN-v$version.apk.sha256")
           fi
       - name: Keep only the verified customer build as a GitHub artifact
         if: matrix.variant == 'customer'
