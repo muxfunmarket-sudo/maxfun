@@ -36,7 +36,8 @@ def main():
         elif path == 'orders':
             result = []
         elif path == 'checkout/quote':
-            result = {'total':3500,'lines':[]}
+            lines = [{**item,'price':next(p['price'] for p in products if p['id']==item['id'])} for item in route.request.post_data_json['items']]
+            result = {'total':sum(line['price']*line['quantity'] for line in lines),'lines':lines}
         elif path.endswith('offers'):
             result = []
         else:

@@ -41,7 +41,7 @@ with sync_playwright() as pw:
     assert quote.json() == {"error": "product_unavailable", "ids": [fixture_id]}
     line = page.locator(".mf-cart-line").filter(has_text="Sinov non")
     expect(line.get_by_role("button", name="Olib tashlash", exact=True)).to_be_visible()
-    expect(page.get_by_role("button", name="Tekshirish", exact=True)).to_be_disabled()
+    expect(page.get_by_role("button", name="Buyurtma berish", exact=True)).to_be_disabled()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     line.get_by_role("button", name="Olib tashlash", exact=True).click()
     expect(page.get_by_role("heading", name="Savat bo‘sh", exact=True)).to_be_visible()
