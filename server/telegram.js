@@ -53,7 +53,7 @@ export function mountTelegram(api,db,session){
  const bot=new Telegraf(token);
  const marketing=mountTelegramMarketing(bot,db,{loadOffers:listPublicOffers,publicOrigin:url,enabled:process.env.TELEGRAM_MARKETING_ENABLED==='1'});
  const delivery=mountTelegramDelivery(bot,db);
- const staff=mountTelegramStaff(bot,db);
+ const staff=mountTelegramStaff(bot,db,{getStaffTelegram:()=>staffBotUsername.getTelegram?.()});
  let alertWorker;
  const wakeAlerts=()=>alertWorker?.wake();
  mountTelegramDeliveryLive(bot,db);
