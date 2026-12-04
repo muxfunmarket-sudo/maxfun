@@ -46,7 +46,7 @@ test('ignore group interactions, require explicit registration, and keep losing 
  let reads=0,applications=0,claims=0;
  const h=harness({
   driverFeed:async()=>{reads++;return {driver:null};},
-  driverRegister:async(_db,id,name)=>{assert.equal(id,'22');assert.equal(name,'Synthetic Driver');applications++;return {approved:false};},
+  driverRegister:async(_db,id,name,username)=>{assert.equal(id,'22');assert.equal(name,'Synthetic Driver');assert.equal(username,'synthetic_driver');applications++;return {approved:false};},
   driverAccept:async()=>{claims++;throw Object.assign(Error(order.address),{status:409});},
  });
  await h.commands.get('driver')(h.context('group'));
@@ -56,7 +56,8 @@ test('ignore group interactions, require explicit registration, and keep losing 
  await h.commands.get('driver')(h.context());
  assert.equal(reads,1);
  assert.equal(applications,0);
- await h.callback(h.context(),'taxi:register');
+ const applicant=h.context();applicant.from.username='synthetic_driver';
+ await h.callback(applicant,'taxi:register');
  await h.callback(h.context(),'taxi:accept:'+orderId);
  assert.equal(applications,1);
  assert.equal(claims,1);

@@ -10,7 +10,7 @@ import {cancelDelivery,deliveryQuote,driverAccept,driverAdvance,driverFeed,drive
 test('delivery protects address, assigns one approved taxi and records completion once',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','012_staff_dispatch.sql','026_customer_paid_taxi.sql','030_text_only_delivery_pickup.sql','031_delivery_accuracy.sql','033_driver_offer_events.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','012_staff_dispatch.sql','026_customer_paid_taxi.sql','030_text_only_delivery_pickup.sql','031_delivery_accuracy.sql','033_driver_offer_events.sql','034_driver_telegram_username.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  await db.exec(`INSERT INTO telegram_customers(id,phone) VALUES (100,'+998000000001'),(101,'+998000000002'),(102,NULL);

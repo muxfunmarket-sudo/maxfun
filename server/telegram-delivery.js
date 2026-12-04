@@ -87,7 +87,7 @@ export function mountTelegramDelivery(bot,db,backend={driverRegister,driverFeed,
   catch(error){return ctx.reply(driverError(ru,error));}
  };
  const show=safe(async(ctx,id,ru)=>{
-  const {driver,offers=[],assigned=[]}=await backend.driverFeed(db,id);
+  const {driver,offers=[],assigned=[]}=await backend.driverFeed(db,id,ctx.from.username??null);
   if(!driver)return ctx.reply(
    msg(ru,'Haydovchi sifatida ariza yuborishdan oldin /phone orqali o‘z raqamingizni tasdiqlang. Arizani do‘kon egasi ko‘rib chiqadi.','Подтвердите свой номер через /phone перед подачей заявки. Заявку рассмотрит владелец магазина.'),
    keyboard([[action(msg(ru,'Haydovchilikka ariza yuborish','Подать заявку водителя'),'taxi:register')]]));
@@ -107,7 +107,7 @@ export function mountTelegramDelivery(bot,db,backend={driverRegister,driverFeed,
  bot.action('taxi:register',safe(async(ctx,id,ru)=>{
   await safeAck(ctx);
   const name=tidy([ctx.from.first_name,ctx.from.last_name].filter(Boolean).join(' '),80)||msg(ru,'Haydovchi','Водитель');
-  const driver=await backend.driverRegister(db,id,name);
+  const driver=await backend.driverRegister(db,id,name,ctx.from.username??null);
   if(driver.approved)return show(ctx);
   return ctx.reply(msg(ru,'Ariza do‘kon egasiga yuborildi. Tasdiqdan keyin shu botda buyurtmalar ko‘rinadi.','Заявка передана владельцу. После одобрения здесь появятся заказы.'));
  }));

@@ -187,7 +187,7 @@ function App(){
  {staff&&logged&&staffTab==='create'&&canCreate&&<QuickProduct ru={ru} category={newCategory} categoryControl={<label>{t('Toifa','Категория')}<CategorySelect ru={ru} label={t('Toifa','Категория')} value={newCategory} onChange={NC}/></label>}/>}
  {staff&&logged&&staffTab==='manage'&&canManage&&<section className="staff-management"><h2>{t('Do‘kon boshqaruvi','Управление магазином')}</h2>
  {['owner','catalog'].includes(logged)&&<><ManageCatalog ru={ru}/><CatalogImport ru={ru}/></>}
- {logged==='owner'&&<><CatalogOffersEditor ru={ru}/><Employees run={run}/><StaffLink ru={ru} owner/><DeliveryBusiness ru={ru}/></>}</section>}
+ {logged==='owner'&&<><CatalogOffersEditor ru={ru}/><Employees run={run}/><StaffLink ru={ru} owner/><DeliveryBusiness ru={ru} locale={locale}/></>}</section>}
  {staff&&['owner','cashier'].includes(logged)&&((staffTab==='orders'&&logged==='owner')||(staffTab==='manage'&&logged==='cashier'))&&<details className="staff-catalog" open={logged==='cashier'||queue.length>0}><summary>{t('CLICK cheklari','Чеки CLICK')} ({queue.length})</summary><ReviewQueue rows={queue} run={run} refresh={history}/></details>}
  {!staff&&screen==='shop'&&<div className="mf-view"><StoreHome lang={locale} onSelect={(value:string)=>{Y('');find(value);window.setTimeout(()=>document.getElementById('mf-catalog-head')?.scrollIntoView({block:'start'}),0)}}/>
   <section className="mf-catalog-head" id="mf-catalog-head" aria-labelledby="mf-catalog-title">

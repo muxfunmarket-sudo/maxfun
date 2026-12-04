@@ -34,6 +34,7 @@ const driverStatus=r=>({...staffStatus(r),...(r.accuracy_m==null?{}:{accuracy_m:
 export const openOfferSql=(d,driver)=>`(${d}.status='offered' AND (${d}.offer_expires_at IS NULL OR ${d}.offer_expires_at>now()) AND ${d}.offer_excluded_driver_id IS DISTINCT FROM ${driver}::bigint)`;
 const offerExpiredSql=d=>`(${d}.status='offered' AND ${d}.offer_expires_at IS NOT NULL AND ${d}.offer_expires_at<=now())`;
 const staffOfferDetails=r=>r.status==='offered'&&r.offer_expires_at?{offer_expires_at:r.offer_expires_at,offer_expired:r.offer_expired}:{};
+const cleanDriverUsername=name=>typeof name==='string'&&/^[A-Za-z0-9_]{1,32}$/.test(name)?name:null;
 const driverSummary=r=>r?{telegram_id:String(r.telegram_id),name:r.name,approved:r.approved}:null;
 
 export async function deliveryQuote(db,shipping){
@@ -53,9 +54,14 @@ export async function saveDelivery(tx,orderId,shipping,quote){
 export async function getDeliveries(db,ids,{staff=false}={}){
  if(!ids.length)return new Map();
  const rows=(await db.query(staff
-  ?`SELECT d.*,${offerExpiredSql('d')} AS offer_expired FROM deliveries d WHERE d.order_id=ANY($1::uuid[])`
+  ?`SELECT d.*,${offerExpiredSql('d')} AS offer_expired,r.name AS driver_name,
+      CASE WHEN c.phone IS NOT NULL THEN right(c.phone,2) END AS driver_phone_tail
+     FROM deliveries d LEFT JOIN delivery_drivers r ON r.telegram_id=d.driver_id
+     LEFT JOIN telegram_customers c ON c.id=r.telegram_id WHERE d.order_id=ANY($1::uuid[])`
   :'SELECT * FROM deliveries WHERE order_id=ANY($1::uuid[])',[ids])).rows;
- return new Map(rows.map(r=>[r.order_id,staff?{...staffStatus(r),...staffOfferDetails(r)}:publicStatus(r)]));
+ return new Map(rows.map(r=>[r.order_id,staff?{...staffStatus(r),...staffOfferDetails(r),
+  ...(r.driver_name?{driver_name:r.driver_name,driver_phone_masked:r.driver_phone_tail?'••• '+r.driver_phone_tail:null}:{}),
+ }:publicStatus(r)]));
 }
 export async function cancelDelivery(tx,id){
  const row=(await tx.query('SELECT status FROM deliveries WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
@@ -66,18 +72,21 @@ export async function cancelDelivery(tx,id){
 export async function getApprovedDriverIds(db){
  return (await db.query('SELECT telegram_id FROM delivery_drivers WHERE approved ORDER BY telegram_id')).rows.map(r=>String(r.telegram_id));
 }
-export async function driverRegister(db,tg,name){
+export async function driverRegister(db,tg,name,username){
  const id=tgId(tg),label=z.string().trim().min(1).max(100).refine(s=>!/[\u0000-\u001f\u007f]/.test(s)).parse(name);
- const r=(await db.query(`INSERT INTO delivery_drivers(telegram_id,name)
-  SELECT id,$2 FROM telegram_customers WHERE id=$1 AND phone IS NOT NULL
-  ON CONFLICT(telegram_id) DO UPDATE SET name=EXCLUDED.name RETURNING telegram_id,name,approved`,[id,label])).rows[0];
+ const r=(await db.query(`INSERT INTO delivery_drivers(telegram_id,name,telegram_username)
+  SELECT id,$2,$3 FROM telegram_customers WHERE id=$1 AND phone IS NOT NULL
+  ON CONFLICT(telegram_id) DO UPDATE SET name=EXCLUDED.name,telegram_username=EXCLUDED.telegram_username RETURNING telegram_id,name,approved`,[id,label,cleanDriverUsername(username)])).rows[0];
  if(!r)fail(403,'driver_phone_required');
  return driverSummary(r);
 }
-export async function driverFeed(db,tg){
+export async function driverFeed(db,tg,username){
  const id=tgId(tg);
  return db.transaction(async tx=>{
   const driver=driverSummary((await tx.query('SELECT * FROM delivery_drivers WHERE telegram_id=$1 FOR UPDATE',[id])).rows[0]);
+  if(driver&&username!==undefined)await tx.query(
+   "UPDATE delivery_drivers SET telegram_username=$2 WHERE telegram_id=$1 AND telegram_username IS DISTINCT FROM $2",
+   [id,cleanDriverUsername(username)]);
   if(!driver?.approved)return {driver,offers:[],assigned:[]};
   const offers=(await tx.query(`SELECT d.order_id,d.status,d.fee,d.customer_pays_taxi FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE ${openOfferSql('d','$1')} AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`,[id])).rows.map(publicStatus);
   const assigned=(await tx.query(`SELECT d.*,o.name,o.phone,o.total,o.payment_method FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.driver_id=$1 AND d.status IN ('assigned','picked_up','onroad') AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`,[id])).rows.map(driverStatus);
@@ -153,7 +162,9 @@ export function mountDeliveryStaff(api,db,notifyOffer){
   res.json(row);
  });
  api.get('/staff/delivery/drivers',async(req,res)=>{
-  requireOwner(req);res.json((await db.query('SELECT * FROM delivery_drivers ORDER BY approved,created_at DESC LIMIT 100')).rows.map(driverSummary));
+  requireOwner(req);res.json((await db.query(`SELECT d.telegram_id,d.name,d.approved,d.telegram_username,c.phone
+   FROM delivery_drivers d JOIN telegram_customers c ON c.id=d.telegram_id
+   ORDER BY d.approved,d.created_at DESC LIMIT 100`)).rows.map(r=>({...driverSummary(r),phone:r.phone,username:r.telegram_username})));
  });
  api.post('/staff/delivery/drivers/:id',async(req,res)=>{
   requireOwner(req);const id=tgId(req.params.id),{approved}=z.object({approved:z.boolean()}).strict().parse(req.body);

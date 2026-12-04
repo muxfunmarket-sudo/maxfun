@@ -3,12 +3,12 @@ import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {PGlite} from '@electric-sql/pglite';
-import {driverAccept,driverAdvance,driverFeed,getDeliveries,mountDeliveryStaff} from '../delivery.js';
+import {driverAccept,driverAdvance,driverFeed,driverRegister,getDeliveries,mountDeliveryStaff} from '../delivery.js';
 import {issueDriverQr,resolveDriverQr} from '../driver-qr.js';
 
 const readMigration=file=>readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8');
 const mechanics=['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','012_staff_dispatch.sql','013_driver_qr.sql','014_delivery_live.sql','017_staff_telegram_auth.sql','026_customer_paid_taxi.sql','030_text_only_delivery_pickup.sql'];
-const extra=['033_driver_offer_events.sql'];
+const extra=['033_driver_offer_events.sql','034_driver_telegram_username.sql'];
 async function fixture(t){
  const db=new PGlite();
  t.after(()=>db.close());
@@ -94,4 +94,22 @@ test('expired re-offer no longer reaches drivers or resolves tickets; claimant c
  assert.equal(reopened.status,200);
  assert.equal(reopened.body.notified,true);
  assert.deepEqual(notifications[1][1],['501','502']);
+});
+
+test('driver contact summary is masked in staff orders; only owner gets the verified details',async t=>{
+ const {db,order,owner,call}=await fixture(t);
+ await driverRegister(db,501,'Synthetic Driver 1','test_driver_1');
+ const staff=(await getDeliveries(db,[order],{staff:true})).get(order);
+ assert.equal(staff.driver_name,'Synthetic Driver 1');
+ assert.equal(staff.driver_phone_masked,'••• 01');
+ assert.equal('driver_phone' in staff,false);
+ assert.equal('driver_phone_masked' in (await getDeliveries(db,[order])).get(order),false);
+ assert.equal((await call('delivery/drivers')).status,403);
+ const list=await call('delivery/drivers',owner,'owner');
+ assert.equal(list.body.find(d=>d.telegram_id==='501').phone,'+998000000001');
+ assert.equal(list.body.find(d=>d.telegram_id==='501').username,'test_driver_1');
+ await driverFeed(db,501,'renamed_fixture');
+ assert.equal((await call('delivery/drivers',owner,'owner')).body.find(d=>d.telegram_id==='501').username,'renamed_fixture');
+ await driverFeed(db,501,null);
+ assert.equal((await call('delivery/drivers',owner,'owner')).body.find(d=>d.telegram_id==='501').username,null);
 });
