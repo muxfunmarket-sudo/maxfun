@@ -30,6 +30,10 @@ const settings=async db=>{
 const publicStatus=r=>({order_id:r.order_id,status:r.status,fee:r.fee,...(r.customer_pays_taxi?{customer_pays_taxi:true}:{})});
 const staffStatus=r=>({...publicStatus(r),address:r.address,lat:r.lat,lng:r.lng,store_lat:r.store_lat,store_lng:r.store_lng,store_address:r.store_address,driver_id:r.driver_id==null?null:String(r.driver_id)});
 const driverStatus=r=>({...staffStatus(r),...(r.accuracy_m==null?{}:{accuracy_m:r.accuracy_m}),name:r.name,phone:r.phone,total:Number(r.total),collect_amount:r.payment_method==='click'?0:Number(r.total),payment_method:r.payment_method});
+// NULL expiries belong to offers already open when the migration was applied.
+export const openOfferSql=(d,driver)=>`(${d}.status='offered' AND (${d}.offer_expires_at IS NULL OR ${d}.offer_expires_at>now()) AND ${d}.offer_excluded_driver_id IS DISTINCT FROM ${driver}::bigint)`;
+const offerExpiredSql=d=>`(${d}.status='offered' AND ${d}.offer_expires_at IS NOT NULL AND ${d}.offer_expires_at<=now())`;
+const staffOfferDetails=r=>r.status==='offered'&&r.offer_expires_at?{offer_expires_at:r.offer_expires_at,offer_expired:r.offer_expired}:{};
 const driverSummary=r=>r?{telegram_id:String(r.telegram_id),name:r.name,approved:r.approved}:null;
 
 export async function deliveryQuote(db,shipping){
@@ -48,8 +52,10 @@ export async function saveDelivery(tx,orderId,shipping,quote){
 }
 export async function getDeliveries(db,ids,{staff=false}={}){
  if(!ids.length)return new Map();
- const rows=(await db.query('SELECT * FROM deliveries WHERE order_id=ANY($1::uuid[])',[ids])).rows;
- return new Map(rows.map(r=>[r.order_id,staff?staffStatus(r):publicStatus(r)]));
+ const rows=(await db.query(staff
+  ?`SELECT d.*,${offerExpiredSql('d')} AS offer_expired FROM deliveries d WHERE d.order_id=ANY($1::uuid[])`
+  :'SELECT * FROM deliveries WHERE order_id=ANY($1::uuid[])',[ids])).rows;
+ return new Map(rows.map(r=>[r.order_id,staff?{...staffStatus(r),...staffOfferDetails(r)}:publicStatus(r)]));
 }
 export async function cancelDelivery(tx,id){
  const row=(await tx.query('SELECT status FROM deliveries WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
@@ -73,7 +79,7 @@ export async function driverFeed(db,tg){
  return db.transaction(async tx=>{
   const driver=driverSummary((await tx.query('SELECT * FROM delivery_drivers WHERE telegram_id=$1 FOR UPDATE',[id])).rows[0]);
   if(!driver?.approved)return {driver,offers:[],assigned:[]};
-  const offers=(await tx.query(`SELECT d.order_id,d.status,d.fee,d.customer_pays_taxi FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.status='offered' AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`)).rows.map(publicStatus);
+  const offers=(await tx.query(`SELECT d.order_id,d.status,d.fee,d.customer_pays_taxi FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE ${openOfferSql('d','$1')} AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`,[id])).rows.map(publicStatus);
   const assigned=(await tx.query(`SELECT d.*,o.name,o.phone,o.total,o.payment_method FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.driver_id=$1 AND d.status IN ('assigned','picked_up','onroad') AND o.status='ready' AND ${paidDeliverySql('o','d')} ORDER BY d.updated_at LIMIT 12`,[id])).rows.map(driverStatus);
   return {driver,offers,assigned};
  });
@@ -85,12 +91,12 @@ export async function canDispatchDelivery(tx,o,d){
  return d.customer_pays_taxi&&o.payment_method==='click'&&Boolean((await tx.query("SELECT 1 FROM payments WHERE order_id=$1 AND status='verified' AND amount=$2",[d.order_id,o.total])).rows[0]);
 }
 async function lockOrder(tx,id){
- const o=(await tx.query('SELECT id,status,payment_method,name,phone,total FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
+ const o=(await tx.query('SELECT id,status,payment_method,name,phone,total,claimed_by FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
  if(!o)fail(404,'unknown_order');
  return o;
 }
 async function lockDelivery(tx,id){
- const d=(await tx.query('SELECT * FROM deliveries WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
+ const d=(await tx.query(`SELECT d.*,${offerExpiredSql('d')} AS offer_expired FROM deliveries d WHERE order_id=$1 FOR UPDATE`,[id])).rows[0];
  if(!d)fail(404,'unknown_delivery');
  return d;
 }
@@ -105,8 +111,8 @@ export async function driverAccept(db,tg,orderId){
   await approvedDriver(tx,id);
   if(o.status!=='ready'||!(await canDispatchDelivery(tx,o,d)))fail(409,'delivery_not_ready');
   if(d.status==='assigned'&&String(d.driver_id)===id)return driverStatus({...o,...d});
-  if(d.status!=='offered')fail(409,'delivery_not_offered');
-  const assigned=(await tx.query("UPDATE deliveries SET status='assigned',driver_id=$2,updated_at=now() WHERE order_id=$1 RETURNING *",[order,id])).rows[0];
+  if(d.status!=='offered'||d.offer_expired||String(d.offer_excluded_driver_id)===id)fail(409,'delivery_not_offered');
+  const assigned=(await tx.query("UPDATE deliveries SET status='assigned',driver_id=$2,offer_expires_at=NULL,offer_excluded_driver_id=NULL,updated_at=now() WHERE order_id=$1 RETURNING *",[order,id])).rows[0];
   return driverStatus({...o,...assigned});
  });
 }
@@ -159,25 +165,49 @@ export function mountDeliveryStaff(api,db,notifyOffer){
   });
   res.json(driverSummary(row));
  });
- api.post('/staff/orders/:id/delivery/offer',async(req,res)=>{
-  if(!['owner','employee','operator'].includes(req.session?.role))fail(403,'forbidden');
-  const id=uuid(req.params.id);
-  const {offer,drivers,created}=await db.transaction(async tx=>{
-   const o=await lockOrder(tx,id),d=await lockDelivery(tx,id);
-   if(o.status!=='ready'||!(await canDispatchDelivery(tx,o,d)))fail(409,'delivery_not_ready');
-   if(d.status==='offered')return {offer:publicStatus(d),drivers:[],created:false};
-   if(d.status!=='requested')fail(409,'delivery_transition');
-   const drivers=await getApprovedDriverIds(tx);
-   if(!drivers.length)fail(409,'no_approved_drivers');
-   if(req.session.employee_id)await guardOrderStaff(tx,id,req,'delivery_offer');
-   const updated=(await tx.query("UPDATE deliveries SET status='offered',updated_at=now() WHERE order_id=$1 RETURNING *",[id])).rows[0];
-   return {offer:publicStatus(updated),drivers,created:true};
-  });
+ async function replyOffer(res,id,{offer,drivers,created}){
   let notified=false;
-  if(created&&notifyOffer){
+  if(created&&notifyOffer&&drivers.length){
    try{const result=await notifyOffer(id,drivers,offer);notified=result?.sent>0}
    catch{console.warn(JSON.stringify({event:'delivery_offer_notification_failed'}))}
   }
   res.json({...offer,notified});
+ }
+ api.post('/staff/orders/:id/delivery/offer',async(req,res)=>{
+  if(!['owner','employee','operator'].includes(req.session?.role))fail(403,'forbidden');
+  const id=uuid(req.params.id);
+  const result=await db.transaction(async tx=>{
+   const o=await lockOrder(tx,id),d=await lockDelivery(tx,id);
+   if(o.status!=='ready'||!(await canDispatchDelivery(tx,o,d)))fail(409,'delivery_not_ready');
+   if(req.session.employee_id)await guardOrderStaff(tx,id,req,'delivery_offer');
+   if(d.status==='offered'&&!d.offer_expired)return {offer:publicStatus(d),drivers:[],created:false};
+   if(d.status!=='requested'&&!d.offer_expired)fail(409,'delivery_transition');
+   const drivers=await getApprovedDriverIds(tx);
+   if(!drivers.length)fail(409,'no_approved_drivers');
+   const updated=(await tx.query(`UPDATE deliveries SET status='offered',updated_at=now(),
+    offer_expires_at=now()+interval '15 minutes',offer_excluded_driver_id=NULL WHERE order_id=$1 RETURNING *`,[id])).rows[0];
+   return {offer:publicStatus(updated),drivers,created:true};
+  });
+  await replyOffer(res,id,result);
+ });
+ api.post('/staff/orders/:id/delivery/release',async(req,res)=>{
+  if(!req.session?.employee_id||!['owner','employee'].includes(req.session.role))fail(403,'forbidden');
+  z.object({}).strict().parse(req.body??{});
+  const id=uuid(req.params.id);
+  const result=await db.transaction(async tx=>{
+   const o=await lockOrder(tx,id),d=await lockDelivery(tx,id);
+   if(req.session.role!=='owner'&&o.claimed_by!==req.session.employee_id)fail(403,'forbidden');
+   await guardOrderStaff(tx,id,req,'delivery_release');
+   if(o.status!=='ready'||d.status!=='assigned'||!(await canDispatchDelivery(tx,o,d)))fail(409,'delivery_transition');
+   const previous=String(d.driver_id),drivers=(await getApprovedDriverIds(tx)).filter(driver=>driver!==previous);
+   // The existing delivery trigger clears any live share when this driver loses the assignment.
+   const updated=(await tx.query(`UPDATE deliveries SET status='offered',driver_id=NULL,updated_at=now(),
+    offer_expires_at=now()+interval '15 minutes',offer_excluded_driver_id=$2 WHERE order_id=$1 RETURNING *`,[id,previous])).rows[0];
+   await tx.query('DELETE FROM driver_qr_tickets WHERE order_id=$1',[id]);
+   await tx.query(`INSERT INTO delivery_events(order_id,actor_employee_id,action,previous_driver_id)
+    VALUES($1,$2,'driver_released',$3)`,[id,req.session.employee_id,previous]);
+   return {offer:{...publicStatus(updated),offer_expires_at:updated.offer_expires_at},drivers,created:true};
+  });
+  await replyOffer(res,id,result);
  });
 }
