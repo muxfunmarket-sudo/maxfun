@@ -179,6 +179,7 @@ body:has(.customer-polish[data-resolved-theme=dark]){background:#171417;color:#f
 }
 .customer-polish[data-resolved-theme=dark] .mf-dock .mf-cart-count{background:#ff9a66;color:#30190e;}
 @media(max-width:779px){.customer-polish .mf-dock{border-inline:0}}
+.customer-shell.customer-polish .mf-dock,.customer-shell.customer-polish:has(input:focus) .mf-dock{visibility:visible}
 @media(max-height:500px){
  .customer-shell.customer-polish:has(input:is([type=search],[type=tel],[type=text],:not([type])):focus, textarea:focus) .mf-dock{visibility:hidden}
 }
