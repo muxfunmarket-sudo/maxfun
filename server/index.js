@@ -32,7 +32,7 @@ app.set('trust proxy',process.env.TRUST_PROXY==='0'?false:1);
 const sweep=setInterval(()=>void cleanExpiredSessions(db).catch(()=>console.warn(JSON.stringify({event:'expired_session_cleanup_failed'}))),300_000);
 sweep.unref();
 app.use((req,res,next)=>{
-  res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'self' https://web.telegram.org"});
+  res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self' https://telegram.org/js/telegram-web-app.js; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'self' https://web.telegram.org"});
   if(req.path.startsWith('/api'))res.set('Cache-Control','no-store');
   if(req.method==='POST' && (!req.is('application/json') || req.headers.origin && req.headers.origin!==(process.env.PUBLIC_BASE_URL||'http://'+req.get('host'))))return res.status(403).json({error:'origin'});
   next();

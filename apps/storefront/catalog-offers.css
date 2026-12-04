@@ -10,3 +10,11 @@
 .mf-offers-editor textarea{width:100%;min-height:4rem}
 .customer-polish .mf-offers-list>li,.customer-polish .mf-offers-list>article{background:var(--mf-surface,#fffcf8);color:var(--mf-ink,#192638);border-color:var(--mf-line,#dfe5e4)}
 .customer-polish .mf-offers-home h2{letter-spacing:-.025em}
+.customer-polish .mf-offer-empty{
+ display:flex;align-items:center;gap:12px;padding:10px 13px;background:#fff0e2;border:1px solid #f4dbc8;border-radius:17px;color:#643d32
+}
+.customer-polish .mf-offer-empty svg{flex:none}
+.customer-polish .mf-offer-empty h2{margin:0 0 3px;font-size:14px;line-height:1.25}
+.customer-polish .mf-offer-empty p{margin:0;color:#6f5146;font-size:12px;line-height:1.3}
+.customer-polish[data-resolved-theme=dark] .mf-offer-empty{background:#352630;border-color:#594050;color:#f8dfd6}
+.customer-polish[data-resolved-theme=dark] .mf-offer-empty p{color:#dcd0d4}

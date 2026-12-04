@@ -16,3 +16,15 @@ jobs:
       - run: npm test
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - run: bash scripts/mobile-check.sh
+      - run: python scripts/mobile-look-check.py
+      - name: Verify optional location consent without external Telegram traffic
+        run: |
+          set -eu
+          ./node_modules/.bin/vite preview --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/maxfun-ui-preview.log" 2>&1 &
+          preview=$!
+          trap 'kill "$preview" 2>/dev/null || true' EXIT
+          for attempt in {1..25}; do
+            if curl --fail --silent http://127.0.0.1:4174/ >/dev/null; then break; fi
+            sleep 1
+          done
+          python scripts/mobile-location-permission.py

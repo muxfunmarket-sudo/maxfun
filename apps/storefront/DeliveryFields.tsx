@@ -1,23 +1,11 @@
 import {useEffect,useRef,useState} from 'react';
-import {device,native} from './native';
+import {openTelegramLocationSettings,readLocation,type GeoPoint} from './location';
 import {CheckoutChoice} from './CheckoutChoices';
 import {ShopIcon} from './CustomerUI';
 
-type GeoPoint={lat:number;lng:number;accuracy_m?:number};
 export type Shipping={mode:'pickup'}|({mode:'delivery';address:string}&Partial<GeoPoint>);
 const meetsAccuracy=(point:Partial<GeoPoint>)=>point.lat!=null&&point.lng!=null&&point.accuracy_m!=null&&Number.isFinite(point.accuracy_m)&&point.accuracy_m>=0&&point.accuracy_m<=100;
 export type DeliveryOptions={enabled:boolean;fee:number;customer_pays_taxi?:boolean};
-
-function readLocation():Promise<GeoPoint> {
- if(native)return device.getForegroundLocation();
- return new Promise((resolve,reject)=>{
-  if(!window.isSecureContext||!navigator.geolocation){reject(new Error('location_unavailable'));return;}
-  navigator.geolocation.getCurrentPosition(
-   ({coords})=>resolve({lat:coords.latitude,lng:coords.longitude,accuracy_m:coords.accuracy}),reject,
-   {enableHighAccuracy:true,maximumAge:0,timeout:10000},
-  );
- });
-}
 
 export function DeliveryFields({ru,locale,value,options,onChange}:{ru:boolean;locale?:'uz'|'ru'|'en';value:Shipping;options:DeliveryOptions|null;onChange:(value:Shipping)=>void}){
  const t=(u:string,r:string,e:string)=>locale==='en'?e:ru?r:u;
@@ -26,7 +14,7 @@ export function DeliveryFields({ru,locale,value,options,onChange}:{ru:boolean;lo
  const enabled=useRef(!!options?.enabled);
  latest.current=value;
  enabled.current=!!options?.enabled;
- const [gps,setGps]=useState<'idle'|'busy'|'error'>('idle');
+ const [gps,setGps]=useState<'idle'|'busy'|'error'|'telegram-denied'>('idle');
  useEffect(()=>()=>{requestId.current++;},[]);
  const choose=(mode:Shipping['mode'])=>{
   if(mode===value.mode)return;
@@ -44,8 +32,8 @@ export function DeliveryFields({ru,locale,value,options,onChange}:{ru:boolean;lo
    const accuracy=point.accuracy_m;
    onChange({...latest.current,...point,accuracy_m:accuracy!=null&&Number.isFinite(accuracy)&&accuracy>=0&&accuracy<=1_000_000?accuracy:undefined});
    setGps('idle');
-  }catch{
-   if(id===requestId.current)setGps('error');
+  }catch(error){
+   if(id===requestId.current)setGps(error instanceof Error&&error.message==='telegram_location_denied'?'telegram-denied':'error');
   }
  };
  return <fieldset className="mf-checkout-step delivery-fieldset">
@@ -71,6 +59,7 @@ export function DeliveryFields({ru,locale,value,options,onChange}:{ru:boolean;lo
      <button type="button" onClick={()=>{requestId.current++;setGps('idle');onChange({mode:'delivery',address:value.address})}}>{t("Joylashuvni olib tashlash","Убрать местоположение","Remove location")}</button>
     </>}
    </div>
+   {gps==='telegram-denied'&&<div className="mf-gps-actions"><p role="status">{t("Telegram joylashuviga ruxsat yo‘q. Manzilni yozishingiz mumkin.","Нет разрешения на геолокацию Telegram. Можно ввести адрес вручную.","Telegram location is not allowed. You can enter your address manually.")}</p><button type="button" onClick={openTelegramLocationSettings}>{t("Telegram sozlamalari","Настройки Telegram","Telegram settings")}</button></div>}
    {gps==='error'&&<p role="status">{t("Joylashuv aniqlanmadi. Manzil va mo‘ljalni yozing.","Не удалось определить местоположение. Введите адрес и ориентир.","Could not get your location. Enter an address and a landmark.")}</p>}
   </div>}
  </fieldset>;

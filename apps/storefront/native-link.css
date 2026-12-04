@@ -20,3 +20,23 @@
 [data-resolved-theme=dark] .native-entry-code{background:#193b41;border-color:#386969}
 [data-resolved-theme=dark] .native-entry-eyebrow,[data-resolved-theme=dark] .native-entry-steps{color:#acdfd2}
 [data-resolved-theme=dark] .native-permissions .native-permissions-later{background:#294052;color:#ecf9f6}
+
+.mf-permission-card{width:min(410px,calc(100% - 28px));padding:0;border-radius:25px;background:#fffaf4;color:#2f241d;border-color:#f1dfce}
+.mf-permission-art{display:flex;align-items:center;justify-content:center;gap:16px;min-height:106px;background:linear-gradient(120deg,#fddaa8,#ffefd4 65%,#ffe2c7);overflow:hidden}
+.mf-permission-art span,.mf-permission-art img{display:grid;place-items:center;width:52px;height:52px;border-radius:18px;background:#fff9f0;box-shadow:0 5px 12px #a7521f23}
+.mf-permission-art span{color:#bb4e11}
+.mf-permission-art svg{width:32px;height:32px}
+.mf-permission-art i{width:12px;height:12px;border-right:2px solid #b77242;border-top:2px solid #b77242;transform:rotate(45deg)}
+.mf-permission-art img{padding:5px}
+.mf-permission-body{padding:clamp(16px,5vw,25px)}
+.mf-permission-body h2{font-size:clamp(20px,5.5vw,25px);margin-block:5px 8px;overflow-wrap:anywhere}
+.mf-permission-body p{margin-block:8px}
+.mf-permission-body .native-entry-eyebrow{color:#9a400c;margin:0}
+.mf-permission-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:14px}
+.mf-permission-actions button,.mf-permission-actions .native-permissions-later{flex:1 1 104px;width:auto;min-height:48px;margin:0;padding:.6em .75em;background:#b94b0c;color:#fff;border-radius:14px}
+.mf-permission-actions .native-permissions-later{background:#f3e7dc;color:#38261c}
+.mf-permission-note{font-weight:650}
+[data-resolved-theme=dark] .mf-permission-card{background:#211b19;color:#f9ede4;border-color:#594037}
+[data-resolved-theme=dark] .mf-permission-art{background:linear-gradient(120deg,#633d2a,#442b29 68%,#57342b)}
+[data-resolved-theme=dark] .mf-permission-body .native-entry-eyebrow{color:#ffc598}
+[data-resolved-theme=dark] .mf-permission-actions .native-permissions-later{background:#42332c;color:#ffece0}
