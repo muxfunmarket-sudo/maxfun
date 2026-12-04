@@ -50,7 +50,7 @@ api.use(async(req,res,next)=>{
  const bearer=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization||'')?.[1];
  const token=bearer||/\bmaxfun=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
  req.actor=token?hash(token):null;
- req.session=req.actor?(await db.query('SELECT s.staff,s.telegram_id,s.employee_id,e.role,s.android_client FROM sessions s LEFT JOIN employees e ON e.id=s.employee_id WHERE s.digest=$1 AND s.expires>now() AND s.android_client=$2 AND (NOT s.staff OR e.active)',[req.actor,!!bearer])).rows[0]:null;
+ req.session=req.actor?(await db.query('SELECT s.staff,s.telegram_id,s.employee_id,e.role,e.can_verify_payments,s.android_client FROM sessions s LEFT JOIN employees e ON e.id=s.employee_id WHERE s.digest=$1 AND s.expires>now() AND s.android_client=$2 AND (NOT s.staff OR e.active)',[req.actor,!!bearer])).rows[0]:null;
  next();
 });
 async function session(res,staff,telegramId=null,employeeId=null){

@@ -63,18 +63,26 @@ function ReviewItem({row:r,run,refresh}:{row:Review,run:Runner,refresh:()=>Promi
  </div></article>
 }
 export function Employees({run}:{run:Runner}){
- const [rows,S]=useState<{id:string,username:string,role:string,active:boolean,telegram_id?:string|null}[]>([]);
+ const [rows,S]=useState<{id:string,username:string,role:string,active:boolean,telegram_id?:string|null,can_verify_payments?:boolean}[]>([]);
  const [id,I]=useState(''),[notice,N]=useState(''),[opened,O]=useState(false);
  const {pending,perform}=useStaffAction(run);
  const reload=async()=>S(await request('staff/employees'));
  useEffect(()=>{if(opened)perform('load',reload)},[opened]);
  return <details className="staff-catalog staff-employees" onToggle={e=>O(e.currentTarget.open)}><summary>{t('Xodimlar','Сотрудники')}</summary>
  <p>{t('Xodim botga /id yuborib raqamini oladi va sizga aytadi. Barcha xodimlar buyurtma ko‘rishi va mahsulot qo‘shishi mumkin.','Сотрудник отправляет боту /id и передаёт вам номер. Все сотрудники могут просматривать заказы и добавлять товары.')}</p>
+ <p>{t('CLICK tushumini tekshirish huquqi odatda o‘chiq. Faqat haqiqiy tushumni tekshira oladigan xodimga bering.','Проверка оплат CLICK по умолчанию отключена. Предоставляйте доступ только сотрудникам, которые могут проверить зачисление денег.','CLICK verification is off by default. Grant it only to staff who can check that funds actually arrived.')}</p>
  <form aria-busy={!!pending} onSubmit={e=>{e.preventDefault();perform('add',async()=>{if(!confirm(t('Shu Telegram hisobiga xodim ruxsati berilsinmi?','Разрешить этому аккаунту Telegram доступ сотрудника?')))return;await request('staff/employees',{telegram_id:id.trim(),confirm:true});I('');N(t('Xodim qo‘shildi. Endi botda /start bossin.','Сотрудник добавлен. Теперь пусть нажмёт /start в боте.'));await reload()})}}>
  <label>Telegram ID<input required autoComplete="off" disabled={!!pending} inputMode="numeric" pattern="[1-9][0-9]{0,15}" value={id} onChange={e=>I(e.target.value)}/></label>
  <button disabled={!!pending}>{pending==='add'?t('Qo‘shilmoqda…','Добавляем…'):t('Xodim qo‘shish','Добавить сотрудника')}</button></form>
  {notice&&<p role="status" className="workflow-feedback">{notice}</p>}
  {pending==='load'&&!rows.length&&<p role="status">{t('Xodimlar yuklanmoqda…','Загружаем сотрудников…')}</p>}
  {rows.map(e=><div className="staff-person" key={e.id}><div><strong>{e.role==='owner'?t('Do‘kon egasi','Владелец'):(e.telegram_id||e.username)}</strong><small className="staff-person-status">{e.active?t('Faol','Активен'):t('Kirish yopiq','Доступ закрыт')}</small></div>
+ {e.role==='employee'&&e.active&&<button type="button" disabled={!!pending} className="staff-secondary" aria-pressed={e.can_verify_payments===true} onClick={()=>perform('click:'+e.id,async()=>{
+  const enabled=!e.can_verify_payments;
+  const ask=enabled?t('Xodimga CLICK tushumlarini tekshirish va tasdiqlash huquqi berilsinmi?','Предоставить сотруднику право проверять и подтверждать оплаты CLICK?','Allow this employee to check and approve CLICK payments?'):t('Xodimning CLICK tekshirish huquqi olinsinmi?','Отозвать у сотрудника право проверки оплат CLICK?','Revoke this employee’s CLICK verification access?');
+  if(!confirm(ask))return;
+  await request('staff/employees/'+e.id+'/click-verification',{enabled,confirm:true});
+  await reload();
+ })}>{e.can_verify_payments?t('CLICK huquqini olish','Отозвать доступ к CLICK','Revoke CLICK access'):t('CLICK huquqini berish','Дать доступ к CLICK','Grant CLICK access')}</button>}
  {e.role!=='owner'&&e.active&&<button type="button" disabled={!!pending} className="staff-secondary" onClick={()=>perform('revoke:'+e.id,async()=>{if(confirm(t('Xodimning kirishi yopilsinmi?','Закрыть доступ сотруднику?'))){await request('staff/employees/'+e.id+'/revoke',{confirm:true});await reload()}})}>{pending==='revoke:'+e.id?t('Yopilmoqda…','Закрываем…'):t('Kirishni yopish','Закрыть доступ')}</button>}</div>)}</details>
 }

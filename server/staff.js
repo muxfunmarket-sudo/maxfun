@@ -1,12 +1,14 @@
 import {randomUUID,randomBytes,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import {z} from 'zod';
-import {appointTelegramEmployee,revokeEmployeeById,staffTelegramId} from './staff-auth.js';
+import {appointTelegramEmployee,revokeEmployeeById,setEmployeeClickVerification,staffTelegramId} from './staff-auth.js';
 const derive=promisify(scrypt);
 const username=z.string().regex(/^[a-z][a-z0-9_.-]{2,39}$/);
 const password=z.string().min(12).max(160);
 const grants={owner:['orders','catalog','catalog.create','payments','employees'],employee:['orders','catalog.create'],operator:['orders'],cashier:['payments'],catalog:['catalog','catalog.create']};
-export function permit(req,action){if(!grants[req.session?.role]?.includes(action))throw Object.assign(Error('forbidden'),{status:403,code:'forbidden'})}
+export function permit(req,action){
+ if(action==='payments'&&req.session?.role==='employee'&&req.session.can_verify_payments===true)return;
+ if(!grants[req.session?.role]?.includes(action))throw Object.assign(Error('forbidden'),{status:403,code:'forbidden'})}
 async function encode(value){const salt=randomBytes(16).toString('hex');return salt+':'+(await derive(value,salt,64)).toString('hex')}
 async function matches(value,encoded){const [salt,hex]=encoded.split(':');return timingSafeEqual(await derive(value,salt,64),Buffer.from(hex,'hex'))}
 export async function bootstrap(db){
@@ -38,17 +40,22 @@ export function mountStaffLogin(api,db,session,limit){
 export function mountEmployees(api,db){
  api.get('/staff/me',(req,res)=>{
   if(!req.session?.staff)throw Object.assign(Error('forbidden'),{status:403,code:'forbidden'});
-  res.json({role:req.session.role,employee_id:req.session.employee_id});
+  res.json({role:req.session.role,employee_id:req.session.employee_id,can_verify_payments:req.session.role==='employee'&&req.session.can_verify_payments===true});
  });
  api.use('/staff/employees',(req,res,next)=>{permit(req,'employees');next()});
  api.get('/staff/employees',async(req,res)=>{
-  const {rows}=await db.query(`SELECT e.id,e.username,e.role,e.active,l.telegram_id::text AS telegram_id
+  const {rows}=await db.query(`SELECT e.id,e.username,e.role,e.active,e.can_verify_payments,l.telegram_id::text AS telegram_id
    FROM employees e LEFT JOIN staff_telegram_links l ON l.employee_id=e.id ORDER BY e.username LIMIT 100`);
   res.json(rows);
  });
  api.post('/staff/employees',async(req,res)=>{
   const {telegram_id}=z.object({telegram_id:staffTelegramId,confirm:z.literal(true)}).strict().parse(req.body);
   res.status(201).json(await appointTelegramEmployee(db,req.session.employee_id,telegram_id));
+ });
+ api.post('/staff/employees/:id/click-verification',async(req,res)=>{
+  const id=z.uuid().parse(req.params.id);
+  const {enabled}=z.object({enabled:z.boolean(),confirm:z.literal(true)}).strict().parse(req.body);
+  res.json(await setEmployeeClickVerification(db,req.session.employee_id,id,enabled));
  });
  api.post('/staff/employees/:id/revoke',async(req,res)=>{
   const id=z.uuid().parse(req.params.id);z.object({confirm:z.literal(true)}).strict().parse(req.body);

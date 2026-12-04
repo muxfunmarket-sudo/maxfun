@@ -86,18 +86,27 @@ function App(){
  }
 
  useEffect(()=>initNative(()=>{if(staff&&staffTab!=='orders')ST('orders');else if(staff||screen==='shop')void NativeApp.minimizeApp();else S('shop')}),[screen,staffTab]);
+ const [staffClickGrant,SCG]=useState(false);
  const [method,M]=useState('cash'),[paymentChoices,CE]=useState<PaymentChoices|null>(null),[queue,QPay]=useState<{order_id:string,amount:number}[]>([]);
  const entries=Object.values(cart);
  const items:Line[]=entries.map(({p,n})=>({id:p.id,quantity:n}));
  const {unavailable,takeError}=useCartAvailability(!staff&&screen==='cart'&&(!native||linked)&&!busy,items);
  async function run(work:()=>Promise<void>){B(true);E('');try{await work()}catch(e){E(e instanceof Error?e.message:'error')}finally{B(false)}}
- async function history(role=logged){if(!staff){H(await api('orders'));return}if(['owner','operator','employee'].includes(role))H(await api('staff/orders'));if(['owner','cashier'].includes(role))QPay(await api('staff/payments'))}
- async function enableStaff(role:string){
+ async function history(role=logged,grant=staffClickGrant){
+  if(!staff){H(await api('orders'));return}
+  if(['owner','operator','employee'].includes(role))H(await api('staff/orders'));
+  if(['owner','cashier'].includes(role)||role==='employee'&&grant){
+   try{QPay(await api('staff/payments'))}
+   catch(err){if(role==='employee'&&err instanceof Error&&err.message==='forbidden'){SCG(false);QPay([])}else throw err}
+  }
+ }
+ async function enableStaff(role:string,flag?:boolean){
+  const grant=role==='employee'&&flag===true;SCG(grant);
   if(role==='catalog')ST('create');else if(role==='cashier')ST('manage');
-  L(role);await history(role);
+  L(role);await history(role,grant);
  }
  async function finishStaffAndroid(){
-  try{const result=await api('auth/staff/android',{});await saveNativeSession(result.token);await enableStaff(result.role)}
+  try{const result=await api('auth/staff/android',{});await saveNativeSession(result.token);await enableStaff(result.role,result.can_verify_payments)}
   catch(e){try{await api('logout',{})}catch{}await clearNativeSession();throw e}
  }
  useEffect(()=>{
@@ -109,9 +118,9 @@ function App(){
     const launch=!native?new URLSearchParams(location.hash.slice(1)).get('tgWebAppData'):null;
     if(launch){
      window.history.replaceState(null,'',location.pathname+location.search);
-     const result=await api('auth/staff/telegram',{initData:launch});await enableStaff(result.role);return;
+     const result=await api('auth/staff/telegram',{initData:launch});await enableStaff(result.role,result.can_verify_payments);return;
     }
-    try{const result=await api('staff/me');await enableStaff(result.role)}
+    try{const result=await api('staff/me');await enableStaff(result.role,result.can_verify_payments)}
     catch(e){if(!['session_required','forbidden'].includes(e instanceof Error?e.message:''))throw e;if(native)await clearNativeSession()}
    } finally { SL(false) }
   });
@@ -186,14 +195,14 @@ function App(){
  {native&&!staff&&<><UpdateNotice locale={locale}/><OptionalPermissions ru={ru} locale={locale}/></>}
   {error&&<p role="alert">{error==='staff_not_appointed'?t('Do‘kon egasi bu Telegram hisobiga hali ruxsat bermagan.','Владелец ещё не дал этому аккаунту Telegram доступ.'):error==='order_claimed'?t('Bu buyurtmani boshqa xodim oldi.','Заказ уже взял другой сотрудник.'):t('Amal bajarilmadi. Qayta tekshiring.','Не удалось выполнить действие. Проверьте данные.','Something went wrong. Please try again.')}</p>}
  {staff?<><div className="staff-title"><div><small>{t('DO‘KON ISH JOYI','РАБОЧЕЕ ПРОСТРАНСТВО')}</small><h1>MAXFUN Business</h1></div>
- {logged&&<button className="staff-signout" onClick={()=>run(async()=>{try{await api('logout',{})}finally{if(native)await clearNativeSession();L('');H([]);QPay([])}})}>{t('Chiqish','Выйти')}</button>}</div>
- {!logged?<StaffLogin t={t} busy={busy} checking={staffLoading} isNative={native} bot={botName} run={run} nativeLink={<NativeLink staff ru={ru} onLinked={()=>void run(finishStaffAndroid)}/>} onLogin={async(username,password)=>{const result=await api('staff/login',{username,password});await enableStaff(result.role)}}/>:
+ {logged&&<button className="staff-signout" onClick={()=>run(async()=>{try{await api('logout',{})}finally{if(native)await clearNativeSession();L('');SCG(false);H([]);QPay([])}})}>{t('Chiqish','Выйти')}</button>}</div>
+ {!logged?<StaffLogin t={t} busy={busy} checking={staffLoading} isNative={native} bot={botName} run={run} nativeLink={<NativeLink staff ru={ru} onLinked={()=>void run(finishStaffAndroid)}/>} onLogin={async(username,password)=>{const result=await api('staff/login',{username,password});await enableStaff(result.role,result.can_verify_payments)}}/>:
  <StaffTabs t={t} tab={staffTab} update={v=>{tap();ST(v);if(v==='orders')void run(history)}} manage={canManage} orders={canWork} create={canCreate} count={activeOrders.filter(o=>o.status==='new').length}/>}</>:<CustomerNav locale={locale} screen={screen} count={count} select={go}/> }
  {staff&&logged&&staffTab==='create'&&canCreate&&<QuickProduct ru={ru} category={newCategory} categoryControl={<label>{t('Toifa','Категория')}<CategorySelect ru={ru} label={t('Toifa','Категория')} value={newCategory} onChange={NC}/></label>}/>}
  {staff&&logged&&staffTab==='manage'&&canManage&&<section className="staff-management"><h2>{t('Do‘kon boshqaruvi','Управление магазином')}</h2>
  {['owner','catalog'].includes(logged)&&<><ManageCatalog ru={ru}/><CatalogImport ru={ru}/></>}
  {logged==='owner'&&<><CatalogOffersEditor ru={ru}/><Employees run={run}/><StaffLink ru={ru} owner/><DeliveryBusiness ru={ru} locale={locale}/><DriverCashLedger locale={locale}/></>}</section>}
- {staff&&['owner','cashier'].includes(logged)&&((staffTab==='orders'&&logged==='owner')||(staffTab==='manage'&&logged==='cashier'))&&<details className="staff-catalog" open={logged==='cashier'||queue.length>0}><summary>{t('CLICK cheklari','Чеки CLICK')} ({queue.length})</summary><ReviewQueue rows={queue} run={run} refresh={history}/></details>}
+ {staff&&((staffTab==='orders'&&(logged==='owner'||logged==='employee'&&staffClickGrant))||(staffTab==='manage'&&logged==='cashier'))&&<details className="staff-catalog" open={logged==='cashier'||queue.length>0}><summary>{t('CLICK cheklari','Чеки CLICK','CLICK receipts')} ({queue.length})</summary><ReviewQueue rows={queue} run={run} refresh={history}/></details>}
  {!staff&&screen==='shop'&&<div className="mf-view"><StoreHome lang={locale} onSelect={(value:string)=>{Y('');find(value);window.setTimeout(()=>document.getElementById('mf-catalog-head')?.scrollIntoView({block:'start'}),0)}}/>
   <section className="mf-catalog-head" id="mf-catalog-head" aria-labelledby="mf-catalog-title">
    <div className="mf-section-title"><h2 id="mf-catalog-title">{t('Katalog','Каталог','Catalog')}</h2><span>{t('Mahsulotlar','Товары','Products')}</span></div>
@@ -247,6 +256,8 @@ function App(){
  </fieldset>{review&&<section className="mf-review" tabIndex={-1} id="mf-order-review" aria-live="polite"><h2>{(shipping.mode==='delivery'?t('Taxi orqali','Доставка на такси','Taxi delivery'):t('Olib ketish','Самовывоз','Pickup'))+' · '+(method==='click'?'CLICK':t('Naqd','Наличные','Cash'))}</h2>{review.lines.map(i=><p key={i.id}>{i.name} × {i.quantity} · {money(i.price*i.quantity)}</p>)}{review.customer_pays_taxi&&<p>{t('Taxi haqini haydovchiga alohida to‘laysiz. Jami summa faqat mahsulotlar uchun.','Такси оплачивается водителю отдельно. Итого только за товары.','Pay the taxi driver separately. The total is for goods only.')}</p>}{review.delivery_fee!==undefined&&!review.customer_pays_taxi&&<p>{t('Yetkazish haqi','Стоимость доставки','Delivery fee')}: {money(review.delivery_fee)}</p>}<strong>{t('Jami','Итого','Total')} {money(review.total)}</strong></section>}{checkoutError&&<p className="mf-checkout-error" role="alert">{({
   product_unavailable:t('Savatdagi mahsulotlardan biri hozir sotuvda yo‘q. Savatni yangilang.','Одного из товаров уже нет в продаже. Обновите корзину.','An item in your cart is unavailable. Update your cart.'),
   price_changed:t('Narx o‘zgardi. Buyurtmani qayta tekshiring.','Цена изменилась. Проверьте заказ ещё раз.','The price changed. Review your order again.'),
+  open_order_limit:t('Bir vaqtda 3 ta yangi buyurtmadan ortiq yuborib bo‘lmaydi.','Одновременно можно отправить не более трёх новых заказов.','You can have up to three new orders at once.'),
+  retry_later:t('Biroz kutib, qayta urinib ko‘ring.','Подождите немного и повторите попытку.','Wait briefly, then try again.'),
   address_required:t('Manzil va mo‘ljalni yozing yoki aniq joylashuvni yuboring.','Введите адрес и ориентир или отправьте точную геолокацию.','Enter an address and a landmark or share a precise location.'),
   delivery_unavailable:t('Yetkazib berish vaqtincha ishlamayapti. Do‘kondan olib ketishni tanlang.','Доставка временно недоступна. Выберите самовывоз.','Delivery is temporarily unavailable. Choose pickup.'),
   click_login_required:t('CLICK uchun Telegram orqali kiring.','Для CLICK войдите через Telegram.','Sign in with Telegram to use CLICK.'),

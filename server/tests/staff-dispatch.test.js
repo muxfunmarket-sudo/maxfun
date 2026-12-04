@@ -12,7 +12,7 @@ import {guardOrderStaff,mountStaffDispatch,mountTelegramStaff} from '../staff-di
 test('staff group and panel share atomic claim, with verified actors and no customer details in alerts',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','012_staff_dispatch.sql','017_staff_telegram_auth.sql','035_telegram_webhook_updates.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','012_staff_dispatch.sql','017_staff_telegram_auth.sql','035_telegram_webhook_updates.sql','040_employee_click_verification.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  const workers={owner:randomUUID(),operator:randomUUID(),other:randomUUID(),cashier:randomUUID()};

@@ -31,7 +31,7 @@ export async function appointTelegramEmployee(db,ownerEmployeeId,telegramId,owne
   const id=linked?.id??randomUUID();
   if(linked){
    await revokeSessions(tx,id);
-   await tx.query("UPDATE employees SET role='employee',active=true WHERE id=$1",[id]);
+   await tx.query("UPDATE employees SET role='employee',active=true,can_verify_payments=false WHERE id=$1",[id]);
   }else{
    // No employee password exists. Only the owner's legacy emergency login is read.
    await tx.query("INSERT INTO employees(id,username,password_hash,role,active) VALUES($1,$2,'telegram-only','employee',true)",[id,'telegram-'+tg]);
@@ -42,8 +42,10 @@ export async function appointTelegramEmployee(db,ownerEmployeeId,telegramId,owne
  });}catch(err){if(err.code==='23505')fail(409,'telegram_id_in_use');throw err}
 }
 async function revokeInTx(tx,ownerEmployeeId,id){
- const changed=(await tx.query("UPDATE employees SET active=false WHERE id=$1 AND role<>'owner' AND active RETURNING id",[id])).rows[0];
- if(!changed)fail(409,'inactive_or_owner');
+ const target=(await tx.query("SELECT can_verify_payments FROM employees WHERE id=$1 AND role<>'owner' AND active FOR UPDATE",[id])).rows[0];
+ if(!target)fail(409,'inactive_or_owner');
+ await tx.query('UPDATE employees SET active=false,can_verify_payments=false WHERE id=$1',[id]);
+ if(target.can_verify_payments)await tx.query("INSERT INTO employee_events(actor,employee_id,action) VALUES($1,$2,'click_verification_revoke')",[ownerEmployeeId,id]);
  await revokeSessions(tx,id);
  await tx.query("INSERT INTO employee_events(actor,employee_id,action) VALUES($1,$2,'revoke')",[ownerEmployeeId,id]);
  return {ok:true};
@@ -57,6 +59,18 @@ export async function revokeTelegramEmployee(db,ownerEmployeeId,telegramId,owner
   return revokeInTx(tx,ownerEmployeeId,row.employee_id);
  });
 }
+export async function setEmployeeClickVerification(db,ownerEmployeeId,id,enabled){
+ return db.transaction(async tx=>{
+  await lockOwner(tx,ownerEmployeeId);
+  const target=(await tx.query("SELECT can_verify_payments FROM employees WHERE id=$1 AND role='employee' AND active FOR UPDATE",[id])).rows[0];
+  if(!target)fail(409,'active_employee_required');
+  if(target.can_verify_payments!==enabled){
+   await tx.query('UPDATE employees SET can_verify_payments=$2 WHERE id=$1',[id,enabled]);
+   await tx.query('INSERT INTO employee_events(actor,employee_id,action) VALUES($1,$2,$3)',[ownerEmployeeId,id,enabled?'click_verification_grant':'click_verification_revoke']);
+  }
+  return {id,can_verify_payments:enabled};
+ });
+}
 export async function revokeEmployeeById(db,ownerEmployeeId,id){
  return db.transaction(async tx=>{
   await lockOwner(tx,ownerEmployeeId);
@@ -65,7 +79,7 @@ export async function revokeEmployeeById(db,ownerEmployeeId,id){
 }
 async function issueStaffSession(db,id,android,sourceActor){
  return db.transaction(async tx=>{
-  const staff=(await tx.query(`SELECT e.id,e.role FROM employees e JOIN staff_telegram_links l ON l.employee_id=e.id
+  const staff=(await tx.query(`SELECT e.id,e.role,e.can_verify_payments FROM employees e JOIN staff_telegram_links l ON l.employee_id=e.id
    WHERE l.telegram_id=$1 AND e.active AND e.role IN ('owner','employee') FOR UPDATE OF e`,[id])).rows[0];
   if(!staff)fail(403,'staff_not_appointed');
   if(android&&!(await tx.query(`SELECT 1 FROM sessions s JOIN telegram_customers c ON c.id=s.telegram_id
@@ -75,7 +89,7 @@ async function issueStaffSession(db,id,android,sourceActor){
   const token=randomBytes(32).toString('hex');
   await tx.query(`INSERT INTO sessions(digest,staff,expires,telegram_id,employee_id,android_client)
    VALUES($1,true,now()+interval '7 days',$2,$3,$4)`,[hash(token),id,staff.id,android]);
-  return {role:staff.role,token};
+  return {role:staff.role,token,...(staff.role==='employee'&&staff.can_verify_payments?{can_verify_payments:true}:{})};
  });
 }
 
@@ -85,14 +99,13 @@ export function mountStaffAuth(api,db,_session,verifyInitData){
   const id=verifyInitData(initData,process.env.BOT_TOKEN)
    || (process.env.STAFF_BOT_TOKEN&&verifyInitData(initData,process.env.STAFF_BOT_TOKEN));
   if(!id)fail(401,'telegram_auth_failed');
-  const {role,token}=await issueStaffSession(db,id,false);
+  const {token,...access}=await issueStaffSession(db,id,false);
   const prod=process.env.NODE_ENV==='production';
   res.cookie('maxfun',token,{httpOnly:true,secure:prod,sameSite:'strict',maxAge:604800000,path:'/'});
-  res.json({role});
+  res.json(access);
  });
  api.post('/auth/staff/android',async(req,res)=>{
   if(!req.session?.android_client||!req.session.telegram_id||!req.actor)fail(401,'android_link_required');
-  const {role,token}=await issueStaffSession(db,String(req.session.telegram_id),true,req.actor);
-  res.json({role,token});
+  res.json(await issueStaffSession(db,String(req.session.telegram_id),true,req.actor));
  });
 }
