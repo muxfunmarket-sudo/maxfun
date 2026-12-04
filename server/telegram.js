@@ -1,3 +1,5 @@
+import {startCancellationNotices} from './customer-cancel.js';
+import {sendPrivateTelegramNotice} from './order-notification-worker.js';
 import {startCustomerOrderNotices} from './customer-order-notices.js';
 import {startStaffOrderReminders} from './staff-order-reminders.js';
 import {getStoreLocation} from './store-location.js';
@@ -66,7 +68,7 @@ export function mountTelegram(api,db,session,{
  const marketing=mountTelegramMarketing(bot,db,{loadOffers:listPublicOffers,publicOrigin:url,enabled:marketingEnabled});
  const delivery=mountTelegramDelivery(bot,db);
  const staff=mountTelegramStaff(bot,db);
- let alertWorker,reminders,customerNotices;
+ let alertWorker,reminders,customerNotices,cancelNotices;
  const wakeAlerts=()=>alertWorker?.wake();
  const stopLiveSweep=mountTelegramDeliveryLive(bot,db);
  mountTelegramShop(bot,db,{onOrder:wakeAlerts});
@@ -170,10 +172,11 @@ export function mountTelegram(api,db,session,{
    alertWorker.wake();
    reminders=startStaffOrderReminders(db,()=>staffBotUsername.getTelegram?.()??bot.telegram);
    customerNotices=startCustomerOrderNotices(db,bot.telegram,{publicOrigin:url});
+   cancelNotices=startCancellationNotices(db,(to,message)=>sendPrivateTelegramNotice(staffBotUsername.getTelegram?.()??bot.telegram,to,message));
    marketing.start();
   }
  });
  return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,async stopAlerts(){
-  startup.stop();staffBotUsername.stop?.();clearInterval(groupTimer);stopLiveSweep();stopWebhookSweep();marketing.stop();await Promise.all([alertWorker?.stop(),reminders?.stop(),customerNotices?.stop()]);
+  startup.stop();staffBotUsername.stop?.();clearInterval(groupTimer);stopLiveSweep();stopWebhookSweep();marketing.stop();await Promise.all([alertWorker?.stop(),reminders?.stop(),customerNotices?.stop(),cancelNotices?.stop()]);
  }};
 }

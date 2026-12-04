@@ -1,3 +1,4 @@
+import {mountCustomerCancel} from './customer-cancel.js';
 import {requestLimit,cleanExpiredSessions} from './request-limits.js';
 import {getStoreLocation,getStorePhone} from './store-location.js';
 import {effectivePriceSql,mountPublicCatalogOffers,mountStaffCatalogOffers} from './catalog-offers.js';
@@ -95,6 +96,7 @@ api.use('/staff/catalog',(req,res,next)=>{permit(req,req.method==='POST'&&req.pa
 api.use('/staff/orders',(req,res,next)=>{permit(req,'orders');next()});
 mountEmployees(api,db);
 mountPayments(api,db);
+mountCustomerCancel(api,db);
 api.post('/staff/catalog/products',express.json({limit:'3400kb'}));
 mountCatalog(api,db);
 api.use('/staff/catalog/offers',(req,res,next)=>{permit(req,'employees');next()});
