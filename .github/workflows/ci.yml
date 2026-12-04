@@ -17,6 +17,7 @@ jobs:
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - run: bash scripts/mobile-check.sh
       - run: python scripts/mobile-look-check.py
+      - run: python scripts/mobile-quick-order.py
       - name: Verify optional location consent without external Telegram traffic
         run: |
           set -eu

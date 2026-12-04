@@ -8,4 +8,3 @@ export function nextStaffAction(order) {
  if(order.status==='accepted')return 'ready';
  return order.delivery?null:'collected';
 }
-
