@@ -171,7 +171,7 @@ with sync_playwright() as pw:
     customer.context.grant_permissions(["geolocation"],origin=url)
     customer.context.set_geolocation({"latitude":40.1,"longitude":71.1,"accuracy":250})
     customer.get_by_role("button",name="Joylashuvimni belgilash").click()
-    customer.get_by_text("Joylashuv taxminiy. Manzilni ham yozing.",exact=True).wait_for()
+    customer.get_by_text("Joylashuv taxminiy. Manzilni ham yozing. (±250 m)",exact=True).wait_for()
     assert address.get_attribute("required") is not None
     customer.get_by_role("button",name="Tekshirish").click()
     assert not address.evaluate("(el) => el.validity.valid")
@@ -179,7 +179,7 @@ with sync_playwright() as pw:
     address.fill("QA manual landmark")
     customer.context.set_geolocation({"latitude":40.1,"longitude":71.1,"accuracy":20})
     customer.get_by_role("button",name="Joylashuvimni belgilash").click()
-    customer.get_by_text("Joylashuv belgilandi",exact=True).wait_for()
+    customer.get_by_text("Joylashuv belgilandi (±20 m)",exact=True).wait_for()
     customer.get_by_role("button",name="Tekshirish").click()
     customer.get_by_text("Jami summa faqat mahsulotlar uchun.",exact=False).wait_for()
     review_total=customer.locator(".mf-review > strong").inner_text()
