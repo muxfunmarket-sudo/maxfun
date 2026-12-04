@@ -3,16 +3,18 @@ import {device,native} from './native';
 import {CheckoutChoice} from './CheckoutChoices';
 import {ShopIcon} from './CustomerUI';
 
-export type Shipping={mode:'pickup'}|{mode:'delivery';address:string;lat?:number;lng?:number};
+type GeoPoint={lat:number;lng:number;accuracy_m?:number};
+export type Shipping={mode:'pickup'}|({mode:'delivery';address:string}&Partial<GeoPoint>);
+const meetsAccuracy=(point:Partial<GeoPoint>)=>point.lat!=null&&point.lng!=null&&point.accuracy_m!=null&&Number.isFinite(point.accuracy_m)&&point.accuracy_m>=0&&point.accuracy_m<=100;
 export type DeliveryOptions={enabled:boolean;fee:number;customer_pays_taxi?:boolean};
 
-function readLocation():Promise<{lat:number;lng:number}> {
+function readLocation():Promise<GeoPoint> {
  if(native)return device.getForegroundLocation();
  return new Promise((resolve,reject)=>{
   if(!window.isSecureContext||!navigator.geolocation){reject(new Error('location_unavailable'));return;}
   navigator.geolocation.getCurrentPosition(
-   ({coords})=>resolve({lat:coords.latitude,lng:coords.longitude}),reject,
-   {enableHighAccuracy:false,maximumAge:0,timeout:10000},
+   ({coords})=>resolve({lat:coords.latitude,lng:coords.longitude,accuracy_m:coords.accuracy}),reject,
+   {enableHighAccuracy:true,maximumAge:0,timeout:10000},
   );
  });
 }
@@ -39,7 +41,8 @@ export function DeliveryFields({ru,locale,value,options,onChange}:{ru:boolean;lo
    const point=await readLocation();
    if(id!==requestId.current||!enabled.current||latest.current.mode!=='delivery')return;
    if(!Number.isFinite(point.lat)||!Number.isFinite(point.lng)||Math.abs(point.lat)>90||Math.abs(point.lng)>180)throw new Error('location_unavailable');
-   onChange({...latest.current,...point});
+   const accuracy=point.accuracy_m;
+   onChange({...latest.current,...point,accuracy_m:accuracy!=null&&Number.isFinite(accuracy)&&accuracy>=0&&accuracy<=1_000_000?accuracy:undefined});
    setGps('idle');
   }catch{
    if(id===requestId.current)setGps('error');
@@ -56,15 +59,15 @@ export function DeliveryFields({ru,locale,value,options,onChange}:{ru:boolean;lo
   {options?.enabled&&value.mode==='delivery'&&<div className="mf-delivery-address">
    <p className="mf-checkout-info"><ShopIcon name="taxi"/>{t("Do‘kon buyurtmani tasdiqlaydi. Taxi haqini haydovchiga alohida to‘laysiz.","Магазин подтвердит заказ. Такси оплачивается водителю отдельно.","The store confirms your order. Pay the driver separately.")}</p>
    <label>{t("Manzil va mo‘ljal","Адрес и ориентир","Address and landmark")}
-    <input value={value.address} maxLength={300} required={value.lat==null||value.lng==null}
+    <input value={value.address} maxLength={300} minLength={meetsAccuracy(value)?undefined:5} required={!meetsAccuracy(value)}
      placeholder={t("Mahalla, ko‘cha, uy, mo‘ljal","Махалля, улица, дом, ориентир","Neighborhood, street, number, landmark")}
      onChange={e=>onChange({...value,address:e.target.value})}/>
    </label>
-   <small>{t("Manzil yozing yoki taxminiy joylashuvni belgilang. Mo‘ljal haydovchiga yordam beradi.","Введите адрес или укажите примерное местоположение. Ориентир поможет водителю.","Enter an address or share approximate location. A landmark can help the driver.")}</small>
+   <small>{t("Manzilni yozing yoki 100 m gacha aniqlikdagi joylashuvni yuboring. Mo‘ljal haydovchiga yordam beradi.","Введите адрес или отправьте местоположение с точностью до 100 м. Ориентир поможет водителю.","Enter an address or share a location accurate to 100 m. A landmark can help the driver.")}</small>
    <div className="mf-gps-actions">
     <button type="button" disabled={gps==='busy'} onClick={()=>void locate()}><ShopIcon name="pin"/>{gps==='busy'?(t("Aniqlanmoqda…","Определяем…","Locating…")):(t("Joylashuvimni belgilash","Указать моё местоположение","Use my location"))}</button>
     {value.lat!=null&&value.lng!=null&&<>
-     <span role="status">{t("Joylashuv belgilandi","Местоположение добавлено","Location added")}</span>
+     <span role="status">{meetsAccuracy(value)?t("Joylashuv belgilandi","Местоположение добавлено","Location added"):t("Joylashuv taxminiy. Manzilni ham yozing.","Геолокация приблизительная. Введите также адрес.","Location is approximate. Enter your address too.")}{value.accuracy_m!=null&&' (±'+Math.ceil(value.accuracy_m)+' m)'}</span>
      <button type="button" onClick={()=>{requestId.current++;setGps('idle');onChange({mode:'delivery',address:value.address})}}>{t("Joylashuvni olib tashlash","Убрать местоположение","Remove location")}</button>
     </>}
    </div>

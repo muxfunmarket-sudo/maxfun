@@ -57,6 +57,7 @@ export function taxiAssigned(order,ru=false){
   msg(ru,'Do‘kon: ','Магазин: ')+(tidy(order.store_address)||pickup||'—'),
   msg(ru,'Mijoz manzili: ','Адрес клиента: ')+(tidy(order.address)||destination||'—'),
  ];
+ if(destination&&Number.isFinite(order.accuracy_m))text.push('GPS: ±'+Math.ceil(order.accuracy_m)+' m');
  if(tidy(order.name))text.push(msg(ru,'Mijoz: ','Клиент: ')+tidy(order.name,100));
  if(tidy(order.phone))text.push(msg(ru,'Telefon: ','Телефон: ')+tidy(order.phone,30));
  if(order.customer_pays_taxi){

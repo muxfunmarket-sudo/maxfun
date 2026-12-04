@@ -4,13 +4,16 @@ import {getStoreLocation} from './store-location.js';
 
 const lat=z.number().min(-90).max(90),lng=z.number().min(-180).max(180);
 const address=z.string().trim().max(400).refine(s=>!/[\u0000-\u001f\u007f]/.test(s));
+export const MAX_ADDRESS_GPS_METERS=100;
+const accuracy=z.number().min(0).max(1_000_000);
+export const isAccurateAddressGps=value=>accuracy.safeParse(value).success&&value<=MAX_ADDRESS_GPS_METERS;
 const fee=z.number().int().min(0).max(10000000);
 const settingsSchema=z.object({enabled:z.boolean(),store_lat:lat.nullable(),store_lng:lng.nullable(),store_address:address,fee}).strict()
  .refine(v=>(v.store_lat===null)===(v.store_lng===null)&&(!v.enabled||v.store_address.length>0));
 export const shippingSchema=z.discriminatedUnion('mode',[
  z.object({mode:z.literal('pickup')}).strict(),
- z.object({mode:z.literal('delivery'),address:address.optional(),lat:lat.optional(),lng:lng.optional()}).strict(),
-]).refine(v=>v.mode==='pickup'||((v.lat===undefined)===(v.lng===undefined)&&(v.lat!==undefined||Boolean(v.address))));
+ z.object({mode:z.literal('delivery'),address:address.optional(),lat:lat.optional(),lng:lng.optional(),accuracy_m:accuracy.optional()}).strict(),
+]).refine(v=>v.mode==='pickup'||((v.lat===undefined)===(v.lng===undefined)&&(v.lat!==undefined||v.accuracy_m===undefined)));
 const tgId=v=>z.string().regex(/^[1-9]\d{0,15}$/).parse(String(v));
 const uuid=v=>z.uuid().parse(v);
 function fail(status,code){throw Object.assign(Error(code),{status,code})}
@@ -26,20 +29,21 @@ const settings=async db=>{
 };
 const publicStatus=r=>({order_id:r.order_id,status:r.status,fee:r.fee,...(r.customer_pays_taxi?{customer_pays_taxi:true}:{})});
 const staffStatus=r=>({...publicStatus(r),address:r.address,lat:r.lat,lng:r.lng,store_lat:r.store_lat,store_lng:r.store_lng,store_address:r.store_address,driver_id:r.driver_id==null?null:String(r.driver_id)});
-const driverStatus=r=>({...staffStatus(r),name:r.name,phone:r.phone,total:Number(r.total),collect_amount:r.payment_method==='click'?0:Number(r.total),payment_method:r.payment_method});
+const driverStatus=r=>({...staffStatus(r),...(r.accuracy_m==null?{}:{accuracy_m:r.accuracy_m}),name:r.name,phone:r.phone,total:Number(r.total),collect_amount:r.payment_method==='click'?0:Number(r.total),payment_method:r.payment_method});
 const driverSummary=r=>r?{telegram_id:String(r.telegram_id),name:r.name,approved:r.approved}:null;
 
 export async function deliveryQuote(db,shipping){
  if(!shipping||shipping.mode==='pickup')return null;
+ if((shipping.address?.trim().length??0)<5&&!(shipping.lat!=null&&shipping.lng!=null&&isAccurateAddressGps(shipping.accuracy_m)))fail(400,'address_required');
  const {enabled,...settingsRow}=await settings(db);
  if(!enabled)fail(409,'delivery_unavailable');
  return {...settingsRow,fee:0,customer_pays_taxi:true};
 }
 export async function saveDelivery(tx,orderId,shipping,quote){
  if(!quote||shipping?.mode!=='delivery')return null;
- const row=(await tx.query(`INSERT INTO deliveries(order_id,address,lat,lng,fee,store_lat,store_lng,store_address,customer_pays_taxi)
- VALUES ($1,$2,$3,$4,0,$5,$6,$7,true) RETURNING order_id,status,fee,customer_pays_taxi`,
- [orderId,shipping.address||null,shipping.lat??null,shipping.lng??null,quote.store_lat,quote.store_lng,quote.store_address])).rows[0];
+ const row=(await tx.query(`INSERT INTO deliveries(order_id,address,lat,lng,fee,store_lat,store_lng,store_address,customer_pays_taxi,accuracy_m)
+ VALUES ($1,$2,$3,$4,0,$5,$6,$7,true,$8) RETURNING order_id,status,fee,customer_pays_taxi`,
+ [orderId,shipping.address||null,shipping.lat??null,shipping.lng??null,quote.store_lat,quote.store_lng,quote.store_address,shipping.accuracy_m??null])).rows[0];
  return publicStatus(row);
 }
 export async function getDeliveries(db,ids,{staff=false}={}){

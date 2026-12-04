@@ -8,7 +8,7 @@ export const device=registerPlugin<{
  clearSession():Promise<void>;
  openTelegram(options:{url:string}):Promise<void>;
  openApkUpdate(options:{url:string}):Promise<void>;
- getForegroundLocation():Promise<{lat:number;lng:number}>;
+ getForegroundLocation():Promise<{lat:number;lng:number;accuracy_m?:number}>;
  getSignerFingerprint():Promise<{sha256?:string}>;
  getOptionalPermissionStates():Promise<{notifications:string;location:string}>;
  requestOptional(options:{kind:'notifications'|'location'}):Promise<{state:string}>;

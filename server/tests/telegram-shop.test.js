@@ -8,7 +8,7 @@ import {mountTelegramShop} from '../telegram-shop.js';
 test('Telegram chat verifies own phone, hides sample items, and confirms the latest total exactly once',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','004_product_photos.sql','005_android_link.sql','006_catalog_sections.sql','007_on_request_catalog.sql','010_delivery.sql','026_customer_paid_taxi.sql','011_telegram_shop.sql','015_catalog_archive.sql','016_catalog_barcodes.sql','019_product_variants.sql','023_catalog_offers.sql']){
+ for(const f of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','004_product_photos.sql','005_android_link.sql','006_catalog_sections.sql','007_on_request_catalog.sql','010_delivery.sql','026_customer_paid_taxi.sql','011_telegram_shop.sql','015_catalog_archive.sql','016_catalog_barcodes.sql','019_product_variants.sql','023_catalog_offers.sql','031_delivery_accuracy.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+f,import.meta.url),'utf8'));
  }
  await db.exec(`INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available,sample) VALUES
@@ -51,7 +51,12 @@ test('Telegram chat verifies own phone, hides sample items, and confirms the lat
  await events.get('contact')(context({message:{contact:{user_id:77,phone_number:'998901234567'}}}),()=>passed++);
  await callback(button('delivery'));
  assert.ok(replies.at(-1)[1].reply_markup.keyboard[0][0].request_location);
- await events.get('location')(context({message:{location:{latitude:40.1,longitude:71.2}}}),()=>passed++);
+ for(const weak of [{},{horizontal_accuracy:101}]){
+  await events.get('location')(context({message:{location:{latitude:40.1,longitude:71.2,...weak}}}),()=>passed++);
+  assert.match(replies.at(-1)[0],/yetarlicha aniq emas/);
+  assert.equal((await db.query('SELECT phase FROM telegram_shop_drafts')).rows[0].phase,'address');
+ }
+ await events.get('location')(context({message:{location:{latitude:40.1,longitude:71.2,horizontal_accuracy:35}}}),()=>passed++);
  assert.match(replies.at(-1)[0],/5\s500/);
  assert.match(replies.at(-1)[0],/Taxi haqini haydovchiga alohida/);
  assert.doesNotMatch(replies.at(-1)[0],/Yetkazish: 0/);
@@ -66,12 +71,13 @@ test('Telegram chat verifies own phone, hides sample items, and confirms the lat
  await Promise.all([callback(confirm,a),callback(confirm,b)]);
  assert.equal(await count(),1);
  assert.equal(notices.length,1);
- const order=(await db.query('SELECT o.*,s.telegram_id,d.lat,d.lng FROM orders o JOIN sessions s ON o.customer=s.digest JOIN deliveries d ON d.order_id=o.id')).rows[0];
+ const order=(await db.query('SELECT o.*,s.telegram_id,d.lat,d.lng,d.accuracy_m FROM orders o JOIN sessions s ON o.customer=s.digest JOIN deliveries d ON d.order_id=o.id')).rows[0];
  assert.equal(order.phone,'+998901234567');
  assert.equal(Number(order.total),6000);
  assert.equal(Number(order.telegram_id),77);
  assert.equal(Number(order.lat),40.1);
  assert.equal(Number(order.lng),71.2);
+ assert.equal(order.accuracy_m,35);
  assert.match(order.customer,/^[a-f0-9]{64}$/);
  const draft=(await db.query('SELECT items,shipping,quote FROM telegram_shop_drafts')).rows[0];
  assert.deepEqual(draft,{items:[],shipping:null,quote:null});
