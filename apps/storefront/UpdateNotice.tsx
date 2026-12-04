@@ -3,14 +3,22 @@ import {App} from '@capacitor/app';
 import {native,request,device as bridge} from './native';
 import {translate,type CustomerLocale} from './CustomerUI';
 
-type Update = {available:true;version:string;versionCode:number;url:string;signerSha256:string|null};
+type Update = {available:true;version:string;versionCode:number;url:string;signerSha256:string|null;channel?:'release';packageId?:string};
 const apkPattern=/^https:\/\/github\.com\/muxfunmarket-sudo\/maxfun\/releases\/download\/maxfun-android-preview-[a-f0-9]{9}\/MAXFUN-v(1\.0\.(0|[1-9]\d{0,5}))\.apk$/;
+const stablePattern=/^https:\/\/github\.com\/muxfunmarket-sudo\/maxfun\/releases\/download\/maxfun-android-release-v((?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5}))\/MAXFUN-v\1\.apk(?![\s\S])/;
 let dismissedCode=0;
 
-function validateManifest(value:unknown):Update|null{
+function validateManifest(value:unknown,stable:boolean):Update|null{
  if(!value||typeof value!=='object')return null;
  const v=value as Partial<Update>;
  if(v.available!==true||typeof v.url!=='string')return null;
+ if(stable){
+  const match=stablePattern.exec(v.url);
+  if(!match||v.channel!=='release'||v.packageId!=='uz.maxfun.market'||v.version!==match[1]||
+   typeof v.versionCode!=='number'||!Number.isSafeInteger(v.versionCode)||v.versionCode<=0||v.versionCode>2100000000||
+   typeof v.signerSha256!=='string'||!/^[a-f0-9]{64}$/i.test(v.signerSha256))return null;
+  return {available:true,channel:'release',packageId:v.packageId,version:v.version,versionCode:v.versionCode,url:v.url,signerSha256:v.signerSha256.toLowerCase()};
+ }
  const match=apkPattern.exec(v.url);
  if(!match||v.version!==match[1]||v.versionCode!==Number(match[2])+1)return null;
  return {
@@ -33,16 +41,18 @@ export function UpdateNotice({locale}:{locale:CustomerLocale}){
    if(checking)return;
    checking=true;
    try{
-    const [info,raw]=await Promise.all([App.getInfo(),request('app/update')]);
-    const release=validateManifest(raw);
+    const [info,local]=await Promise.all([App.getInfo(),bridge.getSignerFingerprint().catch(()=>null)]);
+    const stable=local?.debuggable===false;
+    if(stable&&info.id!=='uz.maxfun.market')return;
+    const raw=await request(stable?'app/update?channel=release':'app/update');
+    const release=validateManifest(raw,stable);
     const build=/^\d+$/.test(info.build)?Number(info.build):null;
     if(!alive||build===null||!Number.isSafeInteger(build))return;
     if(!release||release.versionCode<=build||release.versionCode<=dismissedCode){U(null);return;}
     let same:boolean|null=null;
-    if(release.signerSha256){
-     const local=await bridge.getSignerFingerprint().catch(()=>null);
-     if(local?.sha256&&/^[a-f0-9]{64}$/i.test(local.sha256))same=local.sha256.toLowerCase()===release.signerSha256;
-    }
+    if(release.signerSha256&&local?.sha256&&/^[a-f0-9]{64}$/i.test(local.sha256))same=local.sha256.toLowerCase()===release.signerSha256;
+    // Stable builds never send a customer to an incompatible package.
+    if(stable&&same!==true){U(null);return;}
     if(alive){C(same);F(false);U(release);}
    }catch{/* Offline or an older server must not block the storefront. */}
    finally{checking=false;}

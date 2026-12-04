@@ -92,9 +92,17 @@ public class MaxfunDevicePlugin extends Plugin {
         try { getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(raw))); call.resolve(); }
         catch (Exception ignored) { call.reject("telegram_not_available"); }
     }
+    private boolean isDebuggable() {
+        return (getContext().getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
     @PluginMethod public void openApkUpdate(PluginCall call) {
         String raw = call.getString("url");
-        if (raw == null || !raw.matches("https://github\\.com/muxfunmarket-sudo/maxfun/releases/download/maxfun-android-preview-[a-f0-9]{9}/MAXFUN-v[0-9]+\\.[0-9]+\\.[0-9]+\\.apk")) {
+        String prefix = "https://github\\.com/muxfunmarket-sudo/maxfun/releases/download/";
+        String part = "(?:0|[1-9][0-9]{0,5})";
+        String preview = prefix + "maxfun-android-preview-[a-f0-9]{9}/MAXFUN-v1\\.0\\." + part + "\\.apk";
+        String stable = prefix + "maxfun-android-release-v(" + part + "\\." + part + "\\." + part + ")/MAXFUN-v\\1\\.apk";
+        if (!"uz.maxfun.market".equals(getContext().getPackageName())
+                || raw == null || !raw.matches(isDebuggable() ? preview : stable)) {
             call.reject("invalid_update_url"); return;
         }
         try { getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(raw))); call.resolve(); }
@@ -103,6 +111,7 @@ public class MaxfunDevicePlugin extends Plugin {
     @SuppressWarnings("deprecation")
     @PluginMethod public void getSignerFingerprint(PluginCall call) {
         JSObject result = new JSObject();
+        result.put("debuggable", isDebuggable());
         try {
             PackageManager manager = getContext().getPackageManager();
             String app = getContext().getPackageName();
