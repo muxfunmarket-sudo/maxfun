@@ -104,6 +104,16 @@ test('persisted cash pickup requests, authorization and staff transitions',async
  assert.equal((await req('staff/delivery/settings',settings,a)).status,403);
  assert.equal((await req('staff/delivery/settings',settings,staff)).status,200);
  assert.deepEqual(await (await req('delivery/options')).json(),{enabled:true,fee:0,customer_pays_taxi:true});
+ for(const accuracy_m of [undefined,101]){
+  const gpsOnly={mode:'delivery',lat:40.1,lng:71.1,accuracy_m};
+  for(const [path,data] of [['checkout/quote',{items,shipping:gpsOnly}],['orders',{...payload,key:randomUUID(),shipping:gpsOnly}]]){
+   const invalid=await req(path,data,a);
+   assert.equal(invalid.status,400);
+   assert.deepEqual(await invalid.json(),{error:'address_required'});
+  }
+ }
+ const gpsOnlyQuote=await req('checkout/quote',{items,shipping:{mode:'delivery',lat:40.1,lng:71.1,accuracy_m:100}},a);
+ assert.equal(gpsOnlyQuote.status,200);
  const quote=await (await req('checkout/quote',{items,shipping},a)).json();
  assert.equal(quote.total,payload.total);
  assert.equal(quote.delivery_fee,0);
