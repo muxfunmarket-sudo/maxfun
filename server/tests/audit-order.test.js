@@ -57,4 +57,24 @@ test('audit regression: staff cancellation and private order details',async t=>{
    if(!blocked){const r=await payment(id,'receipt',{image:receipt},buyer);assert.equal(r.status,409);assert.equal((await r.json()).error,'cancelled');}
   }
  });
+ await t.test('A2: only claimant and owner see contact, late closed orders hidden',async()=>{
+  const makeStaff=async n=>{
+   const r=await req('staff/employees',{telegram_id:String(n),confirm:true},owner);
+   assert.equal(r.status,201);return {id:(await r.json()).id,cookie:await login('auth/staff/telegram',{initData:signature(n)})};
+  };
+  const a=await makeStaff(930850),b=await makeStaff(930851),oldClaimant=await login('auth/staff/telegram',{initData:signature(930849)});
+  const id=await order({shipping:{mode:'delivery',address:'Synthetic residence',lat:30,lng:40}});
+  const find=async (cookie,key=id,path='staff/orders')=>(await (await req(path,undefined,cookie)).json()).find(o=>o.id===key);
+  const hidden=o=>{assert.equal(o.address_hidden,true);assert.equal(o.phone,null);assert.equal(o.delivery.address,null);assert.equal(o.delivery.lat,null);assert.equal(o.delivery.lng,null);};
+  hidden(await find(a.cookie));
+  assert.equal((await req('staff/orders/'+id+'/claim',{},a.cookie)).status,200);
+  const mine=await find(a.cookie);assert.equal(mine.delivery.address,'Synthetic residence');assert.equal(mine.delivery.lat,30);assert.equal(mine.phone,'+998000000001');
+  hidden(await find(b.cookie));assert.equal((await find(owner)).delivery.address,'Synthetic residence');
+  assert.equal((await req('staff/employees/'+a.id+'/revoke',{confirm:true},owner)).status,200);
+  assert.equal((await req('staff/orders/'+id+'/claim',{},b.cookie)).status,200);
+  assert.equal((await find(b.cookie)).delivery.address,'Synthetic residence');
+  const customer=await find(buyer,id,'orders');assert.equal(customer.delivery.status,'requested');assert.ok(!Object.hasOwn(customer.delivery,'address'));
+  const old=await find(oldClaimant,oldId);assert.equal(old.phone,null);assert.equal(old.address_hidden,true);
+  assert.equal((await find(owner,oldId)).phone,'+998000000001');
+ });
 });

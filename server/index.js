@@ -111,12 +111,23 @@ api.post('/orders',async(req,res)=>{
 async function withProposals(rows,staff=false){
  const ids=rows.map(o=>o.id);
  const [proposals,deliveries]=await Promise.all([getOrderProposals(db,ids),getDeliveries(db,ids,{staff})]);
- return rows.map(o=>({...o,proposal:proposals.get(o.id)??null,delivery:deliveries.get(o.id)??null}));
+ return rows.map(o=>{
+  const delivery=deliveries.get(o.id)??null;
+  return {...o,proposal:proposals.get(o.id)??null,delivery:delivery&&o.address_hidden?{...delivery,address:null,lat:null,lng:null}:delivery};
+ });
 }
 api.get('/orders',async(req,res)=>{if(req.session.staff)fail(403,'forbidden');res.json(await withProposals((await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,p.status AS payment_status,p.rejection, CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id])).rows));});
-api.get('/staff/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.name,o.phone,o.total,o.status,o.payment_method,o.claimed_by,(SELECT e.username FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee')) AS claimed_name,(SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
+api.get('/staff/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.name,
+ CASE WHEN access.customer_details THEN o.phone END AS phone,NOT access.customer_details AS address_hidden,o.total,o.status,o.payment_method,o.claimed_by,
+ (SELECT e.username FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee')) AS claimed_name,
+ (SELECT status FROM payments WHERE order_id=o.id) AS payment_status,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'quantity',i.quantity)) FROM order_items i WHERE i.order_id=o.id) AS items
- FROM orders o ORDER BY (o.status IN ('new','accepted','ready')) DESC,o.created DESC LIMIT 100`)).rows,true)));
+ FROM orders o
+ CROSS JOIN LATERAL (SELECT ($1::boolean OR (o.claimed_by IS NOT NULL AND o.claimed_by=$2::uuid AND
+   (o.status NOT IN ('collected','cancelled') OR coalesce(
+    (SELECT oe.created FROM order_events oe WHERE oe.order_id=o.id AND oe.status=o.status ORDER BY oe.id DESC LIMIT 1),o.created
+   )>now()-interval '24 hours'))) AS customer_details) access
+ ORDER BY (o.status IN ('new','accepted','ready')) DESC,o.created DESC LIMIT 100`,[req.session.role==='owner',req.session.employee_id])).rows,true)));
 api.post('/staff/orders/:id/status',async(req,res)=>{
  const id=z.uuid().parse(req.params.id);
  const status=z.enum(['accepted','ready','collected','cancelled']).parse(req.body.status);
