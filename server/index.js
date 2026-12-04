@@ -1,5 +1,5 @@
 import {requestLimit,cleanExpiredSessions} from './request-limits.js';
-import {getStoreLocation} from './store-location.js';
+import {getStoreLocation,getStorePhone} from './store-location.js';
 import {effectivePriceSql,mountPublicCatalogOffers,mountStaffCatalogOffers} from './catalog-offers.js';
 import {mountStaffDispatch,guardOrderStaff} from './staff-dispatch.js';
 import {mountDriverQr} from './driver-qr.js';
@@ -66,7 +66,8 @@ mountAppUpdate(api);
 mountPublicCatalogOffers(api,db);
 api.get('/store/contact',(_req,res)=>{
  const {address,mapUrl}=getStoreLocation();
- res.json({name:'Oken Market',phone:'+998910467712',...(address?{address}:{}),...(mapUrl?{mapUrl}:{})});
+ const phone=getStorePhone();
+ res.json({name:'Oken Market',...(phone?{phone}:{}),...(address?{address}:{}),...(mapUrl?{mapUrl}:{})});
 });
 api.post('/session',requestLimit(25,req=>!req.session&&req.ip),async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
 const staffIpLimit=requestLimit(30,req=>req.ip);

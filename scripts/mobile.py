@@ -268,7 +268,7 @@ with sync_playwright() as pw:
     buyer.get_by_role("button",name="Home",exact=True).click()
     buyer.get_by_role("heading",name="Offers",exact=True).wait_for()
     assert buyer.get_by_text("Oken Market",exact=True).is_visible()
-    assert buyer.get_by_role("link",name="Call store +998 91 046 77 12").get_attribute("href")=="tel:+998910467712"
+    assert buyer.get_by_role("link",name="Call store +998000000099").get_attribute("href")=="tel:+998000000099"
     assert not buyer.get_by_text("Bugun nima xarid qilamiz?",exact=True).count()
     assert not buyer.get_by_role("button",name="Log out",exact=True).count()
     operator.get_by_role("button",name="Boshqaruv",exact=True).click()
