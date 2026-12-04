@@ -127,11 +127,11 @@ api.post('/staff/orders/:id/status',async(req,res)=>{
  await guardOrderStaff(tx,id,req,status);
  if(status!=='cancelled'&&await hasPendingSubstitution(tx,id))fail(409,'substitution_pending');
  if(status==='collected'&&(await getDeliveries(tx,[id],{staff:true})).has(id))fail(409,'delivery_driver_required');
- if(status==='cancelled'){await cancelDelivery(tx,id);await supersedePendingSubstitutions(tx,id);}
  if(old.payment_method==='click'){
- const payment=(await tx.query('SELECT status FROM payments WHERE order_id=$1',[id])).rows[0];
- if(status==='accepted'||status!=='cancelled'&&payment.status!=='verified'||status==='cancelled'&&['review','verified','awaiting_receipt','rejected'].includes(payment.status))fail(409,'payment_state');
+ const payment=(await tx.query('SELECT status FROM payments WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
+ if(!payment||status==='accepted'||(status==='cancelled'? !['awaiting_stock','awaiting_receipt','rejected'].includes(payment.status):payment.status!=='verified'))fail(409,'payment_state');
  }
+ if(status==='cancelled'){await cancelDelivery(tx,id);await supersedePendingSubstitutions(tx,id);}
  await tx.query('UPDATE orders SET status=$2 WHERE id=$1',[id,status]);
  if(status==='cancelled'&&old.inventory_reserved)await tx.query('UPDATE products p SET stock=p.stock+i.quantity FROM order_items i WHERE i.order_id=$1 AND i.product_id=p.id',[id]);
  await tx.query('INSERT INTO order_events(order_id,actor,status) VALUES ($1,$2,$3)',[id,req.actor,status]);

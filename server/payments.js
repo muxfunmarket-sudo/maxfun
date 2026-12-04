@@ -38,6 +38,7 @@ export function mountPayments(api,db){
  const result=await db.transaction(async tx=>{
  const p=await payment(tx,id);
  if(!p||action==='receipt'&&!owner(req,p))fail(404,'order_missing');
+ if(p.order_status==='cancelled'&&action==='receipt')fail(409,'cancelled');
  const replay=(await tx.query('SELECT actor,fingerprint FROM payment_events WHERE order_id=$1 AND request_key=$2',[id,key])).rows[0];
  if(replay){if(replay.actor!==req.actor||replay.fingerprint!==fingerprint)fail(409,'key_conflict');return {status:p.status}}
  if(p.order_status==='cancelled')fail(409,'cancelled');
