@@ -117,10 +117,11 @@ export function DeliveryOrderCard({ru,locale,staff,delivery,orderId,ready,refres
  <div className="proposal-actions">{shop&&<a href={mapUrl(shop)} target="_blank" rel="noopener noreferrer">{t('Do‘kon xaritada','Магазин на карте')}</a>}{buyer&&<a href={mapUrl(buyer)} target="_blank" rel="noopener noreferrer">{t('Mijoz nuqtasi','Точка клиента')}</a>}</div>
  {delivery.driver_name&&<p>{t('Haydovchi','Водитель','Driver')}: {delivery.driver_name}{delivery.driver_phone_masked&&<> · {delivery.driver_phone_masked}</>}</p>}
  {expired&&<p role="status">{t('Taxi taklifining muddati tugadi. Yangi taklif yuborishingiz mumkin.','Срок предложения истёк. Можно отправить новое.','The taxi offer expired. You can send a new one.')}</p>}
- {(delivery.status==='requested'||(expired&&canManage))&&<button type="button" className="staff-taxi-action" onClick={()=>void offer()} disabled={!ready||busy}>{t('Haydovchilarga taklif qilish','Предложить водителям','Offer to drivers')}</button>}
- {canManage&&delivery.status==='assigned'&&<button type="button" className="staff-secondary staff-taxi-action" onClick={()=>void release()} disabled={!ready||busy}>{t('Haydovchini almashtirish','Заменить водителя','Replace driver')}</button>}
- <DriverQr ru={ru} staff={staff} orderId={orderId} status={delivery.status} ready={ready&&!expired}/>
- {delivery.status==='requested'&&!ready&&<p>{t('Avval buyurtmani «Tayyor» qiling.','Сначала отметьте заказ готовым.')}</p>}
+ {ready&&canManage&&(delivery.status==='requested'||expired)&&<button type="button" className="staff-order-primary staff-taxi-action" onClick={()=>void offer()} disabled={busy}>{t('Haydovchilarga taklif qilish','Предложить водителям','Offer to drivers')}</button>}
+ {ready&&canManage&&!expired&&['offered','assigned','picked_up','onroad'].includes(delivery.status)&&<details className="staff-taxi-tools"><summary>{t('Taxi vositalari','Действия с такси','Taxi tools')}</summary>
+  {delivery.status==='assigned'&&<button type="button" className="staff-secondary staff-taxi-action" onClick={()=>void release()} disabled={busy}>{t('Haydovchini almashtirish','Заменить водителя','Replace driver')}</button>}
+  <DriverQr ru={ru} staff={staff} orderId={orderId} status={delivery.status} ready/>
+ </details>}
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
  </>}</aside>;
 }

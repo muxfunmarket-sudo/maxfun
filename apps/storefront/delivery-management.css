@@ -4,3 +4,13 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.staff-order-steps{align-items:stretch}
+.staff-order-steps .staff-order-primary{width:100%;min-height:48px}
+.staff-order-more{width:100%}
+.staff-order-more summary{min-height:44px;display:flex;align-items:center;color:var(--staff-muted,inherit)}
+.staff-order-more summary::before{content:'›';margin-inline-end:8px;font-size:1.15em}
+.staff-order-more[open] summary::before{transform:rotate(90deg)}
+.staff-taxi-tools{width:100%;margin-top:6px}
+.staff-taxi-tools summary{min-height:44px;display:flex;align-items:center}
+.staff-taxi-tools .staff-taxi-action{margin-block:4px}
