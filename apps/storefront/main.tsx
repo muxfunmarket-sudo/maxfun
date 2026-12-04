@@ -1,6 +1,7 @@
 import {useCartAvailability} from './CartAvailability';
 import {VariantChooser,type Variant} from './VariantChooser';
 import {StaffLogin,StaffTabs,type StaffTab} from './StaffShell';
+import {StaffPreferences} from './StaffPreferences';
 import {CatalogOffersEditor} from './CatalogOffers';
 import {StoreHome} from './StoreHome';
 import {StaffLink} from './StaffLink';
@@ -22,6 +23,7 @@ import {CustomerNav,CustomerProfile,ShopEmpty,ShopIcon,ShopSkeleton,shopCategori
 import './style.css';
 import './customer.css';
 import './checkout.css';
+import './staff-theme.css';
 import {CheckoutPayment,type PaymentChoices} from './CheckoutChoices';
 type Product={id:string,name_uz:string,name_ru:string,price:number,available?:boolean,stock?:number,has_photo?:boolean,photo_id?:string,variants?:Variant[],category?:string,sample?:boolean,sku?:string};
 type Order={payment_status?:string,payment_method?:string,instructions?:string,rejection?:string,id:string,total:number,status:string,name?:string,phone?:string|null,address_hidden?:boolean,items?:OrderedLine[],proposal?:Proposal|null,delivery?:OrderDelivery|null,claimed_by?:string|null,claimed_name?:string|null};
@@ -49,7 +51,7 @@ function App(){
   if(media.addEventListener){media.addEventListener('change',sync);return()=>media.removeEventListener('change',sync)}
   media.addListener(sync);return()=>media.removeListener(sync);
  },[]);
- const locale=staff?(customerLocale==='ru'?'ru':'uz'):customerLocale,ru=locale==='ru';
+ const locale=customerLocale,ru=locale==='ru';
  const t=(uz:string,rus:string,en=uz)=>translate(locale,uz,rus,en);
  const money=(n:number)=>new Intl.NumberFormat(t('ru-RU','ru-RU','en-US')).format(Number(n))+t(' so‘m',' сум',' UZS');
  const labels:Record<string,string>={new:t('Yangi','Новый','New'),accepted:t('Qabul qilindi','Принят','Accepted'),ready:t('Tayyor','Готов','Ready'),collected:t('Topshirildi','Выдан','Collected'),cancelled:t('Bekor qilindi','Отменён','Cancelled')};
@@ -177,10 +179,10 @@ function App(){
  const count=items.reduce((sum,i)=>sum+i.quantity,0),subtotal=entries.reduce((sum,l)=>sum+l.p.price*l.n,0);
  if(native&&!staff&&!linked)return <main className="customer-shell customer-polish mf-native-access" data-theme={theme} data-resolved-theme={dark?'dark':'light'}><header><a className="mf-brand-link" href="/"><img src="/maxfun-mark.svg" alt="" width="40" height="40"/><b>MAXFUN</b></a><select className="mf-language" aria-label={t("Ilova tili","Язык приложения","App language")} value={locale} onChange={e=>chooseLocale(e.target.value as CustomerLocale)}>{(Object.keys(localeNames) as CustomerLocale[]).map(id=><option lang={id} key={id} value={id}>{localeNames[id]}</option>)}</select></header>
  {linkLoading?<p>{t('Hisob tekshirilmoqda…','Проверяем аккаунт…','Checking your account…')}</p>:<NativeLink ru={ru} locale={locale} onLinked={(value,displayName)=>{if(/^\+998\d{9}$/.test(value)){F(value);VP(value);}if(displayName){N(displayName);PI({connected:true,display_name:displayName,phone_verified:true})}LT(true);void run(loadShop)}}/>}
- <UpdateNotice ru={ru}/></main>;
- return <main className={staff?'business-shell':'customer-shell customer-polish'} data-theme={staff?undefined:theme} data-resolved-theme={staff?undefined:dark?'dark':'light'}><header><a className="mf-brand-link" href={staff?(native?"/":"/business"):"/"}><img src={staff?"/maxfun-business-mark.svg":"/maxfun-mark.svg"} alt="" width="40" height="40"/><b>MAXFUN</b></a><small>{staff?'BUSINESS':'MARKET · 24/7'}</small>
- {staff?<button type="button" onClick={()=>chooseLocale(ru?'uz':'ru')}>{ru?'O‘zbekcha':'Русский'}</button>:<button type="button" className="mf-language mf-language-icon" aria-label={t('Til sozlamalari','Настройки языка','Language settings')} onClick={()=>go('profile')}><ShopIcon name="globe"/><span>{locale.toUpperCase()}</span></button>}</header>
- {native&&!staff&&<><UpdateNotice ru={ru}/><OptionalPermissions ru={ru} locale={locale}/></>}
+ <UpdateNotice locale={locale}/></main>;
+ return <main className={staff?'business-shell':'customer-shell customer-polish'} data-theme={theme} data-resolved-theme={dark?'dark':'light'}><header><a className="mf-brand-link" href={staff?(native?"/":"/business"):"/"}><img src={staff?"/maxfun-business-mark.svg":"/maxfun-mark.svg"} alt="" width="40" height="40"/><b>MAXFUN</b></a><small>{staff?'BUSINESS':'MARKET · 24/7'}</small>
+ {staff?<StaffPreferences locale={locale} theme={theme} onLocale={chooseLocale} onTheme={chooseTheme}/>:<button type="button" className="mf-language mf-language-icon" aria-label={t('Til sozlamalari','Настройки языка','Language settings')} onClick={()=>go('profile')}><ShopIcon name="globe"/><span>{locale.toUpperCase()}</span></button>}</header>
+ {native&&!staff&&<><UpdateNotice locale={locale}/><OptionalPermissions ru={ru} locale={locale}/></>}
   {error&&<p role="alert">{error==='staff_not_appointed'?t('Do‘kon egasi bu Telegram hisobiga hali ruxsat bermagan.','Владелец ещё не дал этому аккаунту Telegram доступ.'):error==='order_claimed'?t('Bu buyurtmani boshqa xodim oldi.','Заказ уже взял другой сотрудник.'):t('Amal bajarilmadi. Qayta tekshiring.','Не удалось выполнить действие. Проверьте данные.','Something went wrong. Please try again.')}</p>}
  {staff?<><div className="staff-title"><div><small>{t('DO‘KON ISH JOYI','РАБОЧЕЕ ПРОСТРАНСТВО')}</small><h1>MAXFUN Business</h1></div>
  {logged&&<button className="staff-signout" onClick={()=>run(async()=>{try{await api('logout',{})}finally{if(native)await clearNativeSession();L('');H([]);QPay([])}})}>{t('Chiqish','Выйти')}</button>}</div>

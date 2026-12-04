@@ -1,0 +1,38 @@
+/* Staff settings use the same saved preferences as the customer app. */
+.business-shell > header{flex-wrap:wrap}
+.staff-preferences{position:relative;flex:none;margin-inline-start:auto}
+.staff-preferences summary{display:flex;align-items:center;min-width:44px;min-height:44px;padding:7px 9px;border:1px solid var(--edge);border-radius:12px;background:#fff0df;color:#593019;font-size:13px;font-weight:750;cursor:pointer;list-style:none}
+.staff-preferences summary::-webkit-details-marker{display:none}
+.staff-preferences summary:focus-visible{outline:2px solid #9f4b16;outline-offset:2px}
+.staff-preference-panel{position:absolute;z-index:7;inset-inline-end:0;top:calc(100% + 6px);width:min(220px,calc(100vw - 32px));padding:12px;border:1px solid var(--edge);border-radius:14px;background:#fffaf4;box-shadow:0 10px 25px #38261c2a}
+.staff-preference-panel label{margin:0;color:inherit;font-size:14px;font-weight:700}
+.staff-preference-panel label + label{margin-top:9px}
+.staff-preference-panel select{display:block;margin-top:4px;min-width:0;font-size:16px}
+
+.business-shell[data-resolved-theme=dark]{
+ color-scheme:dark;color:var(--staff-ink);
+ --edge:#53434a;--staff-page:#171417;--staff-panel:#221d22;--staff-control:#30262d;
+ --staff-soft:#392b2d;--staff-ink:#fbf0e9;--staff-subtle:#d8bdaf;--staff-link:#ffbe90;--staff-focus:#ffba88;
+}
+body:has(.business-shell[data-resolved-theme=dark]){background:#171417;color:#fbf0e9}
+.business-shell[data-resolved-theme=dark] :is(article,form,.staff-welcome,.staff-catalog,.staff-tabs,.staff-preference-panel,.product-studio .workflow-form,.studio-variants .variant-entry,.payment-workspace){background:var(--staff-panel);color:var(--staff-ink);border-color:var(--edge)}
+.business-shell[data-resolved-theme=dark] :is(fieldset,.payment-review-heading,.payment-reject,.staff-emergency,.staff-catalog > details){border-color:var(--edge)}
+.business-shell[data-resolved-theme=dark] :is(input,select){background:var(--staff-control);border-color:var(--edge);color:var(--staff-ink)}
+.business-shell[data-resolved-theme=dark] :is(input,select)::placeholder{color:var(--staff-subtle)}
+.business-shell[data-resolved-theme=dark] :is(.workflow-intro small,.workflow-intro p,.workflow-hint,.staff-title small,.staff-person-status,header small,.staff-welcome p,.staff-emergency summary,.payment-review-heading small){color:var(--staff-subtle)}
+.business-shell[data-resolved-theme=dark] :is(.workflow-check,.workflow-empty,.workflow-secondary,.staff-secondary,.staff-signout,.staff-filters button,.staff-order-actions .staff-order-secondary,.staff-preferences summary,.variant-entry-remove,.order-proposal){background:var(--staff-soft);color:var(--staff-ink);border-color:var(--edge)}
+.business-shell[data-resolved-theme=dark] :is(.staff-workflow-icon,.staff-filters [aria-pressed=true],.staff-tabs [aria-current=page]){background:#614032;color:#fff2dc;border-color:#7c5341}
+.business-shell[data-resolved-theme=dark] .staff-tabs button:not([aria-current]){background:transparent;color:var(--staff-ink)}
+.business-shell[data-resolved-theme=dark] :is(button,input,select,a,summary):focus-visible{outline-color:var(--staff-focus)}
+.business-shell[data-resolved-theme=dark] a:not(.staff-primary-link){color:var(--staff-link)}
+.business-shell[data-resolved-theme=dark] [role=alert]{color:#ffbaa8}
+.business-shell[data-resolved-theme=dark] :is(.workflow-feedback,.payment-state[data-state=verified]){background:#223b29;color:#caf5cb}
+:is(.business-shell,.customer-polish)[data-resolved-theme=dark] :is(.payment-state:not([data-state=verified]):not([data-state=rejected]),.payment-workspace){background:#392b2d;color:#f8dfd1;border-color:#59434b}
+:is(.business-shell,.customer-polish)[data-resolved-theme=dark] :is(.workflow-feedback[role=alert],.payment-state[data-state=rejected],.payment-warning,.workflow-danger){background:#482827;color:#ffbaa8;border-color:#79504a}
+
+.customer-polish[data-resolved-theme=dark] .update-backdrop{background:#0b090bd9}
+.customer-polish[data-resolved-theme=dark] .update-dialog{background:var(--mf-surface);color:var(--mf-ink);border-color:var(--mf-control-line);box-shadow:0 18px 64px #0008}
+.customer-polish[data-resolved-theme=dark] .update-dialog a{color:var(--mf-primary)}
+.update-backdrop{overflow:auto}
+.update-dialog{max-height:100%;overflow:auto}
+.update-actions button{min-height:44px}
