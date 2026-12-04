@@ -13,7 +13,7 @@ test('all new audit migrations are repeatable and preserve existing commerce row
  const o=randomUUID(),product=randomUUID(),archive=randomUUID();
  await db.query("INSERT INTO sessions(digest,expires) VALUES('qa-preserve',now()+interval '1 day')");
  await db.query("INSERT INTO products(id,sku,name_uz,name_ru,price,stock) VALUES($1,'QA-LIVE','QA','QA',1500,10)",[product]);
- await db.query("INSERT INTO products(id,sku,name_uz,name_ru,price,stock,archived_at) VALUES($1,'QA-ARCHIVE','QA','QA',1500,10,now())",[archive]);
+ await db.query("INSERT INTO products(id,sku,name_uz,name_ru,price,stock,archived_at,archive_generation) VALUES($1,'QA-ARCHIVE','QA','QA',1500,10,now(),'qa-preserve')",[archive]);
  await db.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status,payment_method) VALUES($1,'qa-preserve',$2,'synthetic','QA','+998000000099',3000,'accepted','click')",[o,randomUUID()]);
  await db.query("INSERT INTO order_items(order_id,product_id,name,quantity,price) VALUES($1,$2,'QA',2,1500)",[o,archive]);
  await db.query("INSERT INTO payments(order_id,status,amount) VALUES($1,'verified',3000)",[o]);
