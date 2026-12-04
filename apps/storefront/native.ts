@@ -24,7 +24,12 @@ export async function saveNativeSession(token:string){
 }
 export async function clearNativeSession(){nativeToken=undefined;loaded=true;await device.clearSession()}
 
-function apiFailure(error:unknown):Error{
+export class ProductUnavailableError extends Error{
+ constructor(readonly ids:string[]){super('product_unavailable')}
+}
+function apiFailure(result:unknown):Error{
+ const {error,ids}=typeof result==='object'&&result!==null?result as {error?:unknown,ids?:unknown}:{};
+ if(error==='product_unavailable'&&Array.isArray(ids)&&ids.length<=100&&ids.every(id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)))return new ProductUnavailableError(ids);
  if(typeof error==='string'&&/^[a-z0-9_]{1,96}$/.test(error))return Error(error);
  return Error('network');
 }
@@ -49,7 +54,7 @@ export async function request(path:string,data?:unknown){
     body:data===undefined?undefined:JSON.stringify(data),redirect:'error',signal:controller.signal});
    result=await res.json().catch(()=>null);
   }catch{throw Error(navigator.onLine?'network':'offline')}finally{clearTimeout(timer)}
-  if(!res.ok||result===null)throw apiFailure(result?.error);
+  if(!res.ok||result===null)throw apiFailure(result);
   return result;
  }
  const base=import.meta.env.VITE_API_BASE_URL;
@@ -61,7 +66,7 @@ export async function request(path:string,data?:unknown){
  let response:Awaited<ReturnType<typeof CapacitorHttp.request>>;
  try{response=await CapacitorHttp.request({url:url.href,method:data===undefined?'GET':'POST',headers,data,disableRedirects:true,connectTimeout:12000,readTimeout:15000});}
  catch{throw Error(navigator.onLine?'network':'offline')}
- if(response.status<200||response.status>=300||response.data===null||typeof response.data!=='object')throw apiFailure(response.data?.error);
+ if(response.status<200||response.status>=300||response.data===null||typeof response.data!=='object')throw apiFailure(response.data);
  return response.data;
 }
 export function initNative(back:()=>void){

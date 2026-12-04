@@ -17,7 +17,9 @@ async function goods(db,items,lock){
  const byId=new Map(items.map(item=>[item.id.toLowerCase(),item.quantity]));
  const {rows}=await db.query(`SELECT p.id,p.name_uz,${effectivePriceSql('p')} AS price,p.sample,p.available FROM products p
   WHERE id=ANY($1::uuid[]) AND archived_at IS NULL ORDER BY id${lock?' FOR SHARE OF p':''}`,[[...byId.keys()]]);
- if(rows.length!==items.length||rows.some(p=>p.sample||!p.available))fail(409,'product_unavailable');
+ const available=new Set(rows.filter(p=>!p.sample&&p.available).map(p=>p.id));
+ const ids=[...byId.keys()].filter(id=>!available.has(id));
+ if(ids.length)throw Object.assign(Error('product_unavailable'),{status:409,code:'product_unavailable',ids});
  const lines=rows.map(p=>({id:p.id,quantity:byId.get(p.id),name:p.name_uz,price:p.price}));
  // Catalog price, cart size and per-line quantity caps keep the integer sum safely below MAX_SAFE_INTEGER.
  return {lines,total:lines.reduce((n,x)=>n+x.price*x.quantity,0)};
