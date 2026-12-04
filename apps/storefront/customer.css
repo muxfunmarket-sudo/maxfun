@@ -218,3 +218,11 @@ body:has(.customer-polish[data-resolved-theme=dark]){background:#171417;color:#f
 .customer-polish .mf-profile > header{display:block}
 
 .mf-order-cancel{min-height:44px;max-width:100%;margin:.35rem 0;padding:.55rem .8rem;border-radius:.75rem;border:1px solid currentColor;color:inherit;background:transparent;overflow-wrap:anywhere}
+
+/* Keep keyboard focus and smooth catalog scrolling clear of the fixed mobile bar. */
+html:has(.customer-shell.customer-polish .mf-dock){
+ scroll-padding-bottom:calc(92px + max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)));
+}
+.customer-polish .mf-catalog-grid button:focus-visible,.customer-polish .mf-cart-line button:focus-visible{
+ scroll-margin-bottom:14px;
+}
