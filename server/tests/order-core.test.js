@@ -41,7 +41,7 @@ test('quote and checkout batch 100 cart lines, retain snapshots, and replay once
  };
  queryCount=0;
  const order=await placeOrder(measured,actor,body);
- assert.equal(queryCount,6);
+ assert.equal(queryCount,8); // Two bounded quota queries; no per-item reads.
  assert.equal(order.created,true);
  const stored=(await db.query('SELECT product_id,name,quantity,price FROM order_items WHERE order_id=$1',[order.id])).rows;
  assert.equal(stored.length,100);
