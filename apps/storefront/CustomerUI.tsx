@@ -1,5 +1,6 @@
 import type {ReactNode} from 'react';
 import {tap} from './native';
+import {ShopShortcut} from './ShopShortcut';
 import {DockGlyph,MarketCategoryIcon} from './MarketIcons';
 
 export type CustomerScreen='shop'|'cart'|'history'|'profile';
@@ -72,6 +73,7 @@ export function CustomerProfile({locale,theme,onLocale,onTheme,phone,connected,d
    <p>{t('Avtomatik rejim qurilmangiz sozlamasiga moslashadi.','Системная тема следует настройкам устройства.','System mode follows your device settings.')}</p>
    <div className="mf-profile-options">{(Object.keys(themeName) as CustomerTheme[]).map(id=><button key={id} type="button" aria-pressed={theme===id} onClick={()=>onTheme(id)}>{themeName[id]}</button>)}</div>
   </fieldset>
+  {connected&&<ShopShortcut locale={locale}/>}
   {children}
  </section>;
 }

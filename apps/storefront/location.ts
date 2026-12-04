@@ -10,13 +10,21 @@ type LocationManager={
  getLocation(callback:(point:TelegramPoint|null)=>void):unknown;
  openSettings():unknown;
 };
-type TelegramWindow=Window & {Telegram?:{WebApp?:{LocationManager?:LocationManager;isVersionAtLeast?:(v:string)=>boolean}}};
+type TelegramWindow=Window & {Telegram?:{WebApp?:{
+ LocationManager?:LocationManager;
+ isVersionAtLeast?:(v:string)=>boolean;
+ checkHomeScreenStatus?:(callback:(status:string)=>void)=>unknown;
+ addToHomeScreen?:()=>unknown;
+ onEvent?:(event:'homeScreenAdded',callback:()=>void)=>unknown;
+ offEvent?:(event:'homeScreenAdded',callback:()=>void)=>unknown;
+}}};
 export type GeoPoint={lat:number;lng:number;accuracy_m?:number};
 
 const origin='https://telegram.org/js/telegram-web-app.js?65';
 const webApp=()=>(window as TelegramWindow).Telegram?.WebApp;
 // Capture the launch marker before auth removes the fragment. This never substitutes for server verification.
 const telegramLaunch=!native&&!location.pathname.startsWith('/business')&&Boolean(new URLSearchParams(location.hash.slice(1)).get('tgWebAppData'));
+export const telegramMiniApp=()=>telegramLaunch?webApp():undefined;
 export const telegramLocationReady:Promise<LocationManager|null>=!telegramLaunch?Promise.resolve(null):new Promise(resolve=>{
  const timer=window.setTimeout(()=>resolve(null),2500);
  const done=(manager:LocationManager|null)=>{clearTimeout(timer);resolve(manager)};
