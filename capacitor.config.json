@@ -1,0 +1,19 @@
+{
+  "appId": "uz.maxfun.market",
+  "appName": "MAXFUN",
+  "webDir": "dist",
+  "android": {
+    "path": "apps/android",
+    "allowMixedContent": false,
+    "backgroundColor": "#FFF8F1"
+  },
+  "plugins": {
+    "Keyboard": {
+      "resizeOnFullScreen": false
+    },
+    "SystemBars": {
+      "style": "LIGHT",
+      "insetsHandling": "native"
+    }
+  }
+}

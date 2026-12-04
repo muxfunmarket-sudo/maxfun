@@ -1,0 +1,23 @@
+# MAXFUN: Railway’ni telefondan tayyorlash
+
+Bu yo‘riqnoma sinov muhiti (staging) uchun. Loyiha hali haqiqiy buyurtma va to‘lovlar uchun ishga tushirilmagan.
+
+1. Railway’da boshqa ilovalardan ajratilgan shaxsiy `MAXFUN` loyihasi uchun bo‘sh joy borligini **Plans** bo‘limidan tekshiring. Bo‘sh joy bo‘lmasa, ishlab turgan loyihalarni o‘zgartirmang yoki o‘chirmang. Pulli tarifga o‘tish shart emas; avval budjetni belgilang.
+2. MAXFUN loyihasiga **PostgreSQL** xizmatini qo‘shing. Xizmat nomi `Postgres` bo‘lsa, MAXFUN veb xizmatining `DATABASE_URL` qiymati `${{Postgres.DATABASE_URL}}` bo‘ladi. Agar nomi boshqacha bo‘lsa, Railway taklif qiladigan o‘sha xizmatga reference tanlang. Baza parolini qo‘lda nusxalash yoki TCP manzilini ommaga berish kerak emas.
+3. Veb xizmat manbasi sifatida `muxfunmarket-sudo/maxfun` reposini va hozircha `codex/maxfun` branchini tanlang. GitHub kirishini Railway alohida so‘rashi mumkin. Faqat kerakli repoga ruxsat bering. Xarajat tasdiqlanmaguncha staged o‘zgarishlarni **Deploy** qilmang; avtomatik PR deploy kerak emas.
+4. Veb xizmatining **Variables** bo‘limiga jadvaldagi kerakli sozlamalarni kiriting. Maxfiy qiymatlarni GitHub, skrinshot va chatga qo‘ymang.
+
+| O‘zgaruvchi | Qiymat yoki vazifa |
+| --- | --- |
+| `NODE_ENV` | `production` |
+| `DATABASE_URL` | Railway ichidagi Postgres reference |
+| `PUBLIC_BASE_URL` | Hosting xizmatining haqiqiy `https://` manzili, oxirida slashsiz |
+| `OWNER_USERNAME`, `OWNER_PASSWORD` | Dastlabki veb-admin uchun alohida login va kuchli parol; faqat Railway’da saqlanadi |
+| `BOT_TOKEN` | BotFather’dagi aynan MAXFUN uchun token; hozircha bo‘sh qoldirish mumkin |
+| `TELEGRAM_WEBHOOK_SECRET` | Mustaqil, tasodifiy maxfiy qiymat. Telegram webhook va ilovada bir xil bo‘ladi |
+| `RECEIPT_BUCKET`, `RECEIPT_REGION`, `RECEIPT_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Cheklar uchun yopiq S3-mos saqlash. Faqat ulashga ruxsat berilgach kiriting |
+| `CLICK_INSTRUCTIONS` | Haqiqiy to‘lov tartibi tekshirilgach kiriting; bo‘sh bo‘lsa CLICK o‘chiq |
+
+**Telegram admin ID:** joriy kod egani `OWNER_USERNAME` va `OWNER_PASSWORD` orqali yaratadi. `OWNER_TELEGRAM_ID` hali o‘qilmaydi. Bot va veb-admin bir xil ruxsat tizimi emas. Telegram webhook uchun yo‘l: `/api/v1/telegram/webhook`. Haqiqiy botni ochishdan oldin staging sayti sog‘lom va to‘g‘ri URL’da ishlayotganini tekshiring.
+
+Deploy va xarajatga rozilik berilgach, Railway’da `/ready` yashil holatga kelganini, migratsiyalar bajarilganini va egasi kira olishini tekshiring. Shundan keyin backend HTTPS manzilini GitHub’dagi Android workflow’ning `api_origin` qiymati sifatida ishlating. Oldingi sinov APK’ida ataylab ishlamaydigan manzil bor.

@@ -1,0 +1,22 @@
+.native-entry{width:min(100%,430px);margin:clamp(12px,6vh,44px) auto;padding:clamp(20px,6vw,38px);border-radius:30px;background:#f8fffc;color:#172b24;box-shadow:0 12px 30px #143b361c;border:1px solid #cce8dd}
+.native-entry-brand{display:grid;place-items:center;width:64px;height:64px;border-radius:22px;background:#a5e6cc;color:#172a22;margin-bottom:20px}
+.native-entry-brand svg{width:48px;height:48px}
+.native-entry-eyebrow{font-size:.75rem;letter-spacing:.13em;font-weight:800;color:#326750}
+.native-entry h1,.native-permissions h2{line-height:1.15;margin:.4em 0;font-weight:800}
+.native-entry p,.native-permissions p{line-height:1.5}
+.native-entry button,.native-permissions button{min-height:48px;width:100%;font-weight:750}
+.native-entry-cta{background:#a5e6cc;color:#1b3529;margin-top:8px}
+.native-entry-steps{font-size:.9rem;line-height:1.5;padding-inline-start:1.35rem;color:#34584d;margin:1rem 0 0}
+.native-entry-steps li+li{margin-top:.5em}
+.native-entry-code{display:grid;gap:.3em;padding:16px;background:#dcf7ec;border:1px solid #bde6d5;border-radius:18px;margin:12px 0}
+.native-entry-code strong{font-size:1.9rem;letter-spacing:.13em}
+.native-permissions{position:fixed;inset:0;margin:auto;height:fit-content;width:min(410px,calc(100% - 28px));max-height:88dvh;overflow:auto;padding:22px;color:#271c15;background:#f8fffc;border:1px solid #eddbc9;border-radius:24px;box-shadow:0 16px 54px #29130c3d}
+.native-permissions::backdrop{background:#27181088}
+.native-permissions button,.native-permissions small{display:block;margin:.5em 0}
+.native-permissions button{background:#a5e6cc;color:#1b3529}
+.native-permissions .native-permissions-later{background:#f3e7dc;color:#36261d;margin-top:16px}
+.native-entry button:focus-visible,.native-permissions button:focus-visible{outline:3px solid #2b644c;outline-offset:2px}
+[data-resolved-theme=dark] .native-entry,[data-resolved-theme=dark] .native-permissions{background:#142637;color:#e6f9f4;border-color:#315367}
+[data-resolved-theme=dark] .native-entry-code{background:#193b41;border-color:#386969}
+[data-resolved-theme=dark] .native-entry-eyebrow,[data-resolved-theme=dark] .native-entry-steps{color:#acdfd2}
+[data-resolved-theme=dark] .native-permissions .native-permissions-later{background:#294052;color:#ecf9f6}
