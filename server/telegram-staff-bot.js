@@ -76,5 +76,5 @@ export function mountDedicatedStaffBot(api,db,{
   webhookUrl,secret,register,eventPrefix:'telegram_staff',allowedUpdates:['message','callback_query'],
   onIdentity(identity){username=identity.username;}
  });
- return Object.assign(()=>username,startup,{stop(){startup.stop();stopSweep();}});
+ return Object.assign(()=>username,startup,{getTelegram:()=>username?bot.telegram:null,stop(){startup.stop();stopSweep();}});
 }
