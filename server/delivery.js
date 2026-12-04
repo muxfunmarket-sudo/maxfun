@@ -1,3 +1,4 @@
+import {mountDriverCash,recordDeliveredGoodsCash} from './driver-cash.js';
 import {guardOrderStaff} from './staff-dispatch.js';
 import {z} from 'zod';
 import {getStoreLocation} from './store-location.js';
@@ -100,7 +101,7 @@ export async function canDispatchDelivery(tx,o,d){
  return d.customer_pays_taxi&&o.payment_method==='click'&&Boolean((await tx.query("SELECT 1 FROM payments WHERE order_id=$1 AND status='verified' AND amount=$2",[d.order_id,o.total])).rows[0]);
 }
 async function lockOrder(tx,id){
- const o=(await tx.query('SELECT id,status,payment_method,name,phone,total,claimed_by FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
+ const o=(await tx.query('SELECT id,status,payment_method,name,phone,total,delivery_fee,claimed_by FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
  if(!o)fail(404,'unknown_order');
  return o;
 }
@@ -140,6 +141,7 @@ export async function driverAdvance(db,tg,orderId,action){
   if(next==='delivered'){
    await tx.query("UPDATE orders SET status='collected' WHERE id=$1",[order]);
    await tx.query("INSERT INTO order_events(order_id,actor,status) VALUES ($1,NULL,'collected')",[order]);
+   await recordDeliveredGoodsCash(tx,o,updated);
    return publicStatus(updated);
   }
   return driverStatus({...o,...updated});
@@ -152,6 +154,7 @@ export function mountDeliveryPublic(api,db){
  });
 }
 export function mountDeliveryStaff(api,db,notifyOffer){
+ mountDriverCash(api,db);
  api.get('/staff/delivery/settings',async(req,res)=>{
   requireOwner(req);res.json(await settings(db));
  });
