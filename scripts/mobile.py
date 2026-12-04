@@ -266,7 +266,7 @@ with sync_playwright() as pw:
     assert buyer.locator("main").get_attribute("data-resolved-theme")=="dark"
     buyer.get_by_role("button",name="English",exact=True).click()
     buyer.get_by_role("button",name="Home",exact=True).click()
-    buyer.get_by_role("heading",name="Offers",exact=True).wait_for()
+    buyer.get_by_role("heading",name="Offers and collections",exact=True).wait_for()
     assert buyer.get_by_text("Oken Market",exact=True).is_visible()
     assert buyer.get_by_role("link",name="Call store +998000000099").get_attribute("href")=="tel:+998000000099"
     assert not buyer.get_by_text("Bugun nima xarid qilamiz?",exact=True).count()
@@ -281,6 +281,7 @@ with sync_playwright() as pw:
     offer.get_by_role("button",name="Saqlash",exact=True).click()
     offer.get_by_role("status").get_by_text("Saqlandi.",exact=True).wait_for()
     buyer.reload()
+    buyer.get_by_role("heading",name="Offers",exact=True).wait_for()
     buyer.get_by_role("button",name="QA non chegirmasi",exact=False).click()
     article=buyer.locator(".mf-catalog-grid article").filter(has_text="Sinov non")
     article.get_by_role("button",name="Add to cart",exact=True).click()
