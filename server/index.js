@@ -154,4 +154,15 @@ app.use(express.static('dist'));
 app.get('/business',(req,res)=>res.sendFile('index.html',{root:'dist'}));
 app.use((err,req,res,next)=>{const status=err instanceof z.ZodError?400:err.status||500;if(status===429&&!res.hasHeader('Retry-After'))res.set('Retry-After','60');res.status(status).json({error:err instanceof z.ZodError?'invalid':status<500?err.code||'invalid':'server_error'});});
 const server=app.listen(Number(process.env.PORT||3000),()=>console.log(JSON.stringify({event:'listening',port:server.address().port})));
-process.on('SIGTERM',()=>server.close(async()=>{await telegram?.stopAlerts?.();await db.close();process.exit(0)}));
+let stopping=false;
+function shutdown(){
+ if(stopping)return;
+ stopping=true;
+ clearInterval(sweep);
+ server.close(async()=>{
+  try{await telegram?.stopAlerts?.();await db.close();process.exitCode=0}
+  catch{console.warn(JSON.stringify({event:'shutdown_failed'}));process.exitCode=1}
+ });
+}
+process.on('SIGTERM',shutdown);
+process.on('SIGINT',shutdown);
