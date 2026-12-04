@@ -15,6 +15,14 @@
 3. Yangi buyurtmaning raqami va qisqa mahsulot ro‘yxati guruhga chiqadi. Xaridor telefoni, uy manzili va GPS guruhga chiqmaydi. Bog‘langan faol operatorlardan birinchisi **Buyurtmani olish**ni bossa, buyurtma unga biriktiriladi; keyingi xodim takroran ola olmaydi. Tayyorlash holatini Biznes panelidan yangilaydi.
 4. Guruhga xabar yetib bormasa ham buyurtma MAXFUN panelida qoladi. Guruh yopiq tursin, kerak bo‘lmagan a’zolarni olib tashlang.
 
+## Alohida MAXFUN Business boti
+
+1. Telegram’dagi [@BotFather](https://t.me/BotFather) orqali `/newbot` bilan alohida bot yarating.
+2. MAXFUN’ning amaldagi Railway xizmatida **Variables → New Variable** tugmasini bosing. Nomini `STAFF_BOT_TOKEN` yozing, yangi tokenni faqat o‘sha yerga kiriting, GitHub yoki chatga joylamang. Mijoz boti tokeni o‘zgarmaydi.
+3. Egasi xodimni `/staff_add TELEGRAM_ID` orqali tasdiqlaydi. Xodim yangi botni ochib **Start** bosadi. **Yangi va faol buyurtmalar** bo‘limidan bo‘sh buyurtmani oladi; **Mahsulotlar va boshqaruv** tugmasi Biznes panelini ochadi. **Xodimlar APK’sini olish** faqat faol xodimga fayl yuboradi.
+4. Guruh xabarlari avvalgidek mijoz botidan keladi. Yangi xodimlar botini guruhga qo‘shish shart emas. Agar guruh ID’si Railway’da `MAXFUN_STAFF_CHAT_ID` sifatida berilgan bo‘lsa, `/staff_here` shart emas. Mijoz boti yopiq, oddiy guruhda administrator bo‘lishi kerak.
+5. Jonli xizmatdagi `/api/v1/telegram/status` sahifasida `staff_group: "ready"` guruh tekshiruvdan o‘tganini, `staff_bot` yangi botning nomini bildiradi. Bu hali haqiqiy buyurtma yuborilganini bildirmaydi.
+
 ## Taxi: QR va ixtiyoriy jonli joylashuv
 
 1. Haydovchi `/phone` orqali o‘z raqamini tasdiqlaydi va `/driver` orqali ariza yuboradi. Egasi **Yetkazish va haydovchilar** bo‘limida tasdiqlaydi. Do‘kon joylashuvi va yetkazish haqi ham shu yerda saqlanadi.

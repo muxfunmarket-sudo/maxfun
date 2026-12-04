@@ -82,7 +82,8 @@ async function issueStaffSession(db,id,android,sourceActor){
 export function mountStaffAuth(api,db,_session,verifyInitData){
  api.post('/auth/staff/telegram',async(req,res)=>{
   const {initData}=z.object({initData:z.string().min(1).max(10000)}).strict().parse(req.body);
-  const id=verifyInitData(initData,process.env.BOT_TOKEN);
+  const id=verifyInitData(initData,process.env.BOT_TOKEN)
+   || (process.env.STAFF_BOT_TOKEN&&verifyInitData(initData,process.env.STAFF_BOT_TOKEN));
   if(!id)fail(401,'telegram_auth_failed');
   const {role,token}=await issueStaffSession(db,id,false);
   const prod=process.env.NODE_ENV==='production';

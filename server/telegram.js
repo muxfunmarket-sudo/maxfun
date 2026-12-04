@@ -1,3 +1,4 @@
+import {mountDedicatedStaffBot} from './telegram-staff-bot.js';
 import {mountTelegramMarketing} from './telegram-marketing.js';
 import {listPublicOffers} from './catalog-offers.js';
 import {saveTelegramCustomer} from './telegram-profile.js';
@@ -41,10 +42,11 @@ export function mountTelegram(api,db,session){
  });
  const token=process.env.BOT_TOKEN,secret=process.env.TELEGRAM_WEBHOOK_SECRET,url=process.env.PUBLIC_BASE_URL;
  const apkUrl=/^https:\/\/github\.com\/muxfunmarket-sudo\/maxfun\/releases\/download\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.apk$/.test(process.env.MAXFUN_APK_URL||'')?process.env.MAXFUN_APK_URL:null;
- let registeredBot=null;
+ const staffBotUsername=mountDedicatedStaffBot(api,db);
+ let registeredBot=null,groupState='checking',groupTimer;
  api.get('/telegram/status',(_req,res)=>{
  res.set('Cache-Control','no-store');
- res.json(registeredBot?{ready:true,bot:registeredBot,...(apkUrl?{apk:apkUrl}:{})}:{ready:false});
+ res.json(registeredBot?{ready:true,bot:registeredBot,staff_group:groupState,staff_bot:staffBotUsername(),...(apkUrl?{apk:apkUrl}:{})}:{ready:false});
  });
  if(!token||!secret||!url?.startsWith('https://'))return {};
  const bot=new Telegraf(token);
@@ -67,7 +69,9 @@ export function mountTelegram(api,db,session){
   buttons.push([{text:choose(ctx,'Bot ichida buyurtma','Заказать в боте'),callback_data:'shop:menu'}]);
   buttons.push([{text:choose(ctx,'Haydovchilar','Водителям'),callback_data:'taxi:menu'}]);
   buttons.push([marketing.settingsButton(ctx)]);
-  buttons.push(...await staff.welcomeButtons(ctx));
+  const staffButtons=await staff.welcomeButtons(ctx),dedicated=staffBotUsername();
+  if(dedicated&&staffButtons.length)buttons.push([{text:choose(ctx,'Xodimlar botini ochish','Открыть бот сотрудников'),url:'https://t.me/'+dedicated}]);
+  else buttons.push(...staffButtons);
   return ctx.reply(choose(ctx,'MAXFUN · 24/7. Android ilovasiga kirish uchun uni ochib Telegram orqali ulaning.','MAXFUN · 24/7. Для входа откройте Android-приложение и подключитесь через Telegram.'),{reply_markup:{inline_keyboard:buttons}});
  };
  const requestPhone=ctx=>ctx.reply(choose(ctx,
@@ -97,7 +101,7 @@ export function mountTelegram(api,db,session){
    return ctx.reply(choose(ctx,'QR eskirgan yoki bu taxi topshirig‘iga ruxsatingiz yo‘q. /driver ni oching.','QR истёк либо доставка недоступна для вас. Откройте /driver.'));
   }
   if(!ctx.startPayload?.startsWith('app_')){
-   await welcome(ctx);void staff.sendWelcomeApk(ctx).catch(()=>{});return;
+   await welcome(ctx);if(!staffBotUsername())void staff.sendWelcomeApk(ctx).catch(()=>{});return;
   }
   const link=await bindAndroidLink(db,ctx.startPayload.slice(4),tg);
   if(!link)return ctx.reply(choose(ctx,'Ulash kodi eskirgan. Ilovada qayta boshlang.','Код истёк. Начните заново в приложении.'));
@@ -155,6 +159,10 @@ export function mountTelegram(api,db,session){
  const verified=await bot.telegram.getWebhookInfo();
  if(verified.url!==webhookUrl)throw new Error('telegram_webhook_wrong_origin');
  registeredBot=identity.username;
+ const checkGroup=async()=>{try{groupState=await staff.groupReadiness(identity.id)}catch{groupState='check_failed'}};
+ void checkGroup();
+ groupTimer??=setInterval(()=>void checkGroup(),60000);
+ groupTimer.unref();
  alertWorker??=startStaffAlertWorker(db,staff.notifyNewOrder);
  alertWorker.wake();
  marketing.start();
@@ -167,5 +175,5 @@ export function mountTelegram(api,db,session){
  };
  setImmediate(()=>void register());
  }
- return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,stopAlerts:()=>{alertWorker?.stop();marketing.stop()}};
+ return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,stopAlerts:()=>{clearInterval(groupTimer);alertWorker?.stop();marketing.stop()}};
 }

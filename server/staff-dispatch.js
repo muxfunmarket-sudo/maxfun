@@ -100,7 +100,7 @@ const safeItem=name=>Array.from(String(name??'').replace(/[\u0000-\u001f\u007f-\
 const allowedGroup=chat=>['group','supergroup'].includes(chat?.type)&&!chat.username&&!chat.active_usernames?.length&&!chat.is_forum;
 const isPrivate=ctx=>ctx.chat?.type==='private'&&String(ctx.chat.id)===String(ctx.from?.id)&&telegramID.safeParse(String(ctx.from?.id)).success;
 const choose=(ctx,uz,ru)=>String(ctx.from?.language_code||'').startsWith('ru')?ru:uz;
-export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_URL,deliverApk=sendStaffApk}={}){
+export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_URL,deliverApk=sendStaffApk,dedicated=false}={}){
  function appButton(ctx){
   let url;try{url=new URL('/business',publicOrigin);}catch{return null;}
   return url.protocol==='https:'?{text:choose(ctx,'MAXFUN Business paneli','Панель MAXFUN Business'),web_app:{url:url.href}}:null;
@@ -109,9 +109,10 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
   if(!staff)return [];
   const app=appButton(ctx);
   return [
-   ...(app?[[app]]:[]),
+   ...(dedicated?[[{text:choose(ctx,'Yangi va faol buyurtmalar','Новые и активные заказы'),callback_data:'staff:orders'}]]:[]),
+   ...(app?[[dedicated?{...app,text:choose(ctx,'Mahsulotlar va boshqaruv','Товары и управление')}:app]]:[]),
    [{text:choose(ctx,'Xodimlar APK’sini olish','Получить APK для сотрудников'),callback_data:'staff:apk'}],
-   ...(eligible(staff.role)?[[{text:choose(ctx,'Xodimlar buyurtmalari','Заказы сотрудников'),callback_data:'staff:orders'}]]:[]),
+   ...(!dedicated&&eligible(staff.role)?[[{text:choose(ctx,'Xodimlar buyurtmalari','Заказы сотрудников'),callback_data:'staff:orders'}]]:[]),
   ];
  }
  async function welcomeButtons(ctx){
@@ -155,14 +156,16 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
   if(!isPrivate(ctx))return;
   const who=await activeTelegramStaff(db,String(ctx.from.id));
   if(!eligible(who?.role))return ctx.reply(unavailable(ctx));
-  const {rows}=await db.query(`SELECT o.id,o.status,o.total, COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) AS quantity
+  const {rows}=await db.query(`SELECT o.id,o.status,o.total,(o.claimed_by IS NULL OR NOT EXISTS (SELECT 1 FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee'))) AS claimable, COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) AS quantity
    FROM orders o WHERE o.status IN ('new','accepted','ready') AND ($1::boolean OR o.claimed_by IS NULL OR o.claimed_by=$2 OR NOT EXISTS (SELECT 1 FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee')))
    ORDER BY o.created DESC LIMIT 10`,[who.role==='owner',who.id]);
   const states={new:['Yangi','Новый'],accepted:['Qabul qilingan','Принят'],ready:['Tayyor','Готов']};
   const lines=rows.map(o=>'#'+o.id.slice(0,8)+' · '+choose(ctx,...states[o.status])+' · '+Number(o.total).toLocaleString('ru-RU')+choose(ctx,' so‘m',' сум')+' · '+o.quantity+choose(ctx,' dona',' шт.'));
-  const buttons=appButton(ctx);
+  const panel=appButton(ctx);
+  const actions=dedicated?rows.filter(o=>o.claimable).slice(0,10).map(o=>[{text:choose(ctx,'Olish #','Взять #')+o.id.slice(0,8),callback_data:claimPrefix+o.id}]):[];
+  if(panel)actions.push([panel]);
   return ctx.reply(lines.length?[choose(ctx,'Faol MAXFUN buyurtmalari','Активные заказы MAXFUN'),...lines].join('\n'):choose(ctx,'Hozircha faol buyurtmalar yo‘q.','Активных заказов пока нет.'),{
-   protect_content:true,...(buttons?{reply_markup:{inline_keyboard:[[buttons]]}}:{})
+   protect_content:true,...(actions.length?{reply_markup:{inline_keyboard:actions}}:{})
   });
  }
  bot.command('staff_orders',privateOrders);
@@ -191,7 +194,7 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
   const row=(await db.query('SELECT chat_id FROM staff_telegram_group WHERE singleton')).rows[0];
   return row?String(row.chat_id):null;
  }
- bot.command('staff_here',async ctx=>{
+ if(!dedicated)bot.command('staff_here',async ctx=>{
   const id=String(ctx.chat?.id),actor=telegramID.safeParse(String(ctx.from?.id));
   if(!actor.success||!validGroupID(id)||!allowedGroup(ctx.chat))return;
   const linked=(await db.query(`SELECT e.id FROM employees e JOIN staff_telegram_links a ON a.employee_id=e.id
@@ -228,15 +231,18 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
  }
  bot.action(claimAction,async ctx=>{
   const id=ctx.match?.[1],from=telegramID.safeParse(String(ctx.from?.id));
-  const chatId=await currentGroup();
-  if(!chatId||String(ctx.chat?.id)!==chatId||!allowedGroup(ctx.chat)||!from.success||!z.uuid().safeParse(id).success){
-   await ctx.answerCbQuery('Bu amal faqat MAXFUNning yopiq xodimlar guruhida ishlaydi.',{show_alert:true});return;
+  const chatId=dedicated?null:await currentGroup();
+  const validChat=dedicated?isPrivate(ctx):!!(chatId&&String(ctx.chat?.id)===chatId&&allowedGroup(ctx.chat));
+  if(!validChat||!from.success||!z.uuid().safeParse(id).success){
+   await ctx.answerCbQuery(dedicated?'Bu amal faqat xodimlar botining shaxsiy chatida ishlaydi.':'Bu amal faqat MAXFUNning yopiq xodimlar guruhida ishlaydi.',{show_alert:true});return;
   }
   const link=(await db.query('SELECT employee_id FROM staff_telegram_links WHERE telegram_id=$1',[from.data])).rows[0];
   if(!link){await ctx.answerCbQuery('Avval Biznes panelidagi xodim akkauntingizni Telegram bilan bog‘lang.',{show_alert:true});return}
   try{
-   const chat=await bot.telegram.getChat(chatId);
-   if(String(chat.id)!==chatId||!allowedGroup(chat)||await currentGroup()!==chatId)fail(403,'forbidden');
+   if(!dedicated){
+    const chat=await bot.telegram.getChat(chatId);
+    if(String(chat.id)!==chatId||!allowedGroup(chat)||await currentGroup()!==chatId)fail(403,'forbidden');
+   }
    await db.transaction(tx=>claimOrder(tx,{id,employeeId:link.employee_id,telegramId:from.data}));
   }
   catch(err){
@@ -244,6 +250,7 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
    await ctx.answerCbQuery(err.code==='order_claimed'?'Buyurtmani boshqa xodim qabul qilgan.':'Bu buyurtmani qabul qilib bo‘lmadi.',{show_alert:true});return;
   }
   await ctx.answerCbQuery('Buyurtma sizga biriktirildi. Holatini Biznes panelidan boshqaring.');
+  if(dedicated)return privateOrders(ctx);
   try{await ctx.editMessageReplyMarkup({inline_keyboard:[]})}catch{}
  });
  function sendStaffAlert(chat,text,extra,bounded){
@@ -295,5 +302,18 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
    return sent;
   }
  }
- return {notifyNewOrder,handleStaffStart,welcomeButtons,sendWelcomeApk};
+ async function groupReadiness(botId){
+  const chatId=await currentGroup();
+  if(!chatId)return 'not_configured';
+  try{
+   const call=(method,data)=>bot.telegram.callApi(method,data,{signal:AbortSignal.timeout(5000)});
+   const chat=await call('getChat',{chat_id:chatId});
+   if(String(chat.id)!==chatId||!allowedGroup(chat))return 'not_private';
+   const member=await call('getChatMember',{chat_id:chatId,user_id:botId});
+   return ['creator','administrator'].includes(member.status)?'ready':'bot_not_admin';
+  }catch(e){
+   return [400,403,404].includes(Number(e?.response?.error_code))?'group_unreachable':'check_failed';
+  }
+ }
+ return {notifyNewOrder,handleStaffStart,welcomeButtons,sendWelcomeApk,groupReadiness};
 }

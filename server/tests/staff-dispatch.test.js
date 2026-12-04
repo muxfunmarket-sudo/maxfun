@@ -5,6 +5,8 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {PGlite} from '@electric-sql/pglite';
 import express from 'express';
+import {createHmac} from 'node:crypto';
+import {mountDedicatedStaffBot} from '../telegram-staff-bot.js';
 import {guardOrderStaff,mountStaffDispatch,mountTelegramStaff} from '../staff-dispatch.js';
 
 test('staff group and panel share atomic claim, with verified actors and no customer details in alerts',async t=>{
@@ -150,7 +152,38 @@ test('staff group and panel share atomic claim, with verified actors and no cust
   assert.equal(attempted.filter(to=>to==='102').length,1);
   assert.equal(attempted.filter(to=>to===String(chat.id)).length,1);
  }finally{bot.telegram.sendMessage=sendOriginal}
- await db.query('UPDATE employees SET active=false WHERE id=$1',[workers.operator]);
- await callback(101,chat,'staff-claim:'+unclaimed);
+ let privateStart,privateClaim,accepted=0;
+ const fakeApi={post(path,handler){assert.equal(path,'/telegram/staff/webhook');this.handler=handler}};
+ const privateBot={telegram:{},start(fn){privateStart=fn},command(){},action(regex,fn){if(typeof regex!=='string')privateClaim=async(ctx,value)=>fn({...ctx,match:regex.exec(value)})},async handleUpdate(){accepted++}};
+ const config={token:'staff-token-for-test',customerToken:'customer-token-for-test',sharedSecret:'test-only-secret',publicOrigin:'https://staff.example.test',register:false,makeBot:()=>privateBot};
+ assert.equal(mountDedicatedStaffBot(fakeApi,db,{...config,token:config.customerToken})(),null);
+ assert.equal(fakeApi.handler,undefined);
+ assert.equal(mountDedicatedStaffBot(fakeApi,db,config)(),null);
+ const appSecret=createHmac('sha256',config.sharedSecret).update('maxfun-staff-webhook\n'+config.token).digest('hex');
+ const webhook=async header=>{
+  let response;
+  await fakeApi.handler({get:()=>header,body:{}},{sendStatus(n){response=n}});
+  return response;
+ };
+ assert.equal(await webhook(config.sharedSecret),403);
+ assert.equal(await webhook(appSecret),200);
+ assert.equal(accepted,1);
+ await privateStart(privateContext(999));
+ assert.match(messages.at(-1)[0],/faqat MAXFUN xodimlari/);
+ await privateStart(privateContext(101));
+ assert.equal(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data,'staff:orders');
+ await privateClaim(privateContext(999),'staff-claim:'+unclaimed);
  assert.equal((await db.query('SELECT claimed_by FROM orders WHERE id=$1',[unclaimed])).rows[0].claimed_by,null);
+ await privateClaim(privateContext(101),'staff-claim:'+unclaimed);
+ assert.equal((await db.query('SELECT claimed_by FROM orders WHERE id=$1',[unclaimed])).rows[0].claimed_by,workers.operator);
+ bot.telegram.callApi=async(method)=>method==='getChat'?chat:{status:'administrator'};
+ assert.equal(await optIn.groupReadiness(123),'ready');
+ chat={...chat,username:'public_qa'};
+ assert.equal(await optIn.groupReadiness(123),'not_private');
+ chat={type:'supergroup',id:-10012345};
+ const revokedOrder=await makeOrder();
+ await db.query('UPDATE employees SET active=false WHERE id=$1',[workers.operator]);
+ await callback(101,chat,'staff-claim:'+revokedOrder);
+ await privateClaim(privateContext(101),'staff-claim:'+revokedOrder);
+ assert.equal((await db.query('SELECT claimed_by FROM orders WHERE id=$1',[revokedOrder])).rows[0].claimed_by,null);
 });
