@@ -1,3 +1,4 @@
+import {mountOwnerReport} from './telegram-owner-report.js';
 import {createHash,randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import {permit} from './staff.js';
@@ -101,6 +102,7 @@ const allowedGroup=chat=>['group','supergroup'].includes(chat?.type)&&!chat.user
 const isPrivate=ctx=>ctx.chat?.type==='private'&&String(ctx.chat.id)===String(ctx.from?.id)&&telegramID.safeParse(String(ctx.from?.id)).success;
 const choose=(ctx,uz,ru)=>String(ctx.from?.language_code||'').startsWith('ru')?ru:uz;
 export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_URL,deliverApk=sendStaffApk,dedicated=false}={}){
+ mountOwnerReport(bot,db);
  function appButton(ctx){
   let url;try{url=new URL('/business',publicOrigin);}catch{return null;}
   return url.protocol==='https:'?{text:choose(ctx,'MAXFUN Business paneli','Панель MAXFUN Business'),web_app:{url:url.href}}:null;
