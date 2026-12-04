@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {native,request} from './native';
+import {request} from './native';
 import {useRetryKey,useStaffAction} from './StaffActions';
 const t=(a:string,b:string,c=a)=>localStorage.lang==='en'?c:localStorage.lang==='ru'?b:a;
 const sum=(n:number)=>new Intl.NumberFormat(localStorage.lang==='ru'?'ru-RU':'uz-UZ').format(n)+' '+t('so‘m','сум');
@@ -42,8 +42,15 @@ function ReviewItem({row:r,run,refresh}:{row:Review,run:Runner,refresh:()=>Promi
  const submit=async(action:string,data:object)=>{await request('orders/'+r.order_id+'/payment/'+action,{...data,key:retry.key(action,data)});await refresh();retry.complete()};
  return <article className="payment-review-card" aria-busy={!!pending}>
  <div className="payment-review-heading"><div><small>{t('BUYURTMA','ЗАКАЗ')}</small><strong>#{r.order_id.slice(0,8)}</strong></div><div><small>{t('KUTILGAN SUMMA','ОЖИДАЕМАЯ СУММА')}</small><strong>{sum(r.amount)}</strong></div></div>
- <div className="payment-receipt">{native?<button className="workflow-secondary" type="button" disabled={!!pending} onClick={()=>perform('receipt',async()=>{if(image){I('');return}const result=await request('staff/payments/'+r.order_id+'/receipt?view=inline');I('data:image/jpeg;base64,'+result.image)})}>{pending==='receipt'?t('Chek ochilmoqda…','Открываем чек…'):image?t('Chekni yopish','Закрыть чек'):t('Chekni ochish','Открыть чек')}</button>:<a className="workflow-receipt-link" href={'/api/v1/staff/payments/'+r.order_id+'/receipt'} target="_blank" rel="noopener noreferrer">{t('Chekni ochish','Открыть чек')}</a>}</div>
- {image&&<img className="catalog-photo" src={image} alt={t('To‘lov cheki','Чек оплаты',"Payment receipt")}/>}
+ <div className="payment-receipt">
+  <button className="workflow-secondary" type="button" disabled={!!pending} aria-expanded={!!image} onClick={()=>perform('receipt',async()=>{
+   if(image){I('');return}
+   const {image:jpeg}=await request('staff/payments/'+r.order_id+'/receipt?view=inline');
+   if(typeof jpeg!=='string'||!jpeg)throw Error('missing_receipt');
+   I('data:image/jpeg;base64,'+jpeg);
+  })}>{pending==='receipt'?t('Chek ochilmoqda…','Открываем чек…','Opening receipt…'):image?t('Chekni yopish','Закрыть чек','Close receipt'):t('Chekni ochish','Открыть чек','Open receipt')}</button>
+  {image&&<img className="payment-receipt-preview" src={image} alt={t('To‘lov cheki','Чек оплаты',"Payment receipt")}/>}
+ </div>
  <div className="payment-verify-fields">
  <label>{t('Bankdagi tranzaksiya raqami','Номер операции в банке')}<input disabled={!!pending} maxLength={100} autoComplete="off" autoCapitalize="off" value={ref} onChange={e=>R(e.target.value)}/></label>
  <label>{t('Kelib tushgan summa','Поступившая сумма')}<input disabled={!!pending} min={1} step={1} type="number" inputMode="numeric" value={amount} onChange={e=>A(e.target.value)}/></label>

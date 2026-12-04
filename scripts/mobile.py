@@ -61,7 +61,25 @@ with sync_playwright() as pw:
         customer.get_by_role("button",name="Chekni yuborish").click()
         customer.get_by_text("CLICK · To‘lov tekshirilmoqda").wait_for()
         operator.get_by_role("button",name="Yangilash",exact=True).click()
-        operator.get_by_role("link",name="Chekni ochish").wait_for()
+        preview = operator.get_by_role("button", name="Chekni ochish", exact=True)
+        preview.wait_for(timeout=5000)
+        assert not operator.locator(".payment-receipt a[target='_blank']").count()
+        open_pages = len(operator.context.pages)
+        with operator.expect_response(lambda r: "/receipt?view=inline" in r.url) as pending_receipt:
+            preview.click()
+        response = pending_receipt.value
+        assert response.ok
+        assert response.headers.get("cache-control") == "no-store"
+        request_headers = response.request.all_headers()
+        assert "maxfun=" in request_headers.get("cookie", "")
+        assert "authorization" not in request_headers
+        assert customer.request.get(response.url).status == 403
+        image = operator.get_by_role("img", name="To‘lov cheki", exact=True)
+        image.wait_for()
+        operator.wait_for_function("(img) => img.complete && img.naturalWidth > 0", arg=image.element_handle())
+        assert len(operator.context.pages) == open_pages
+        operator.get_by_role("button", name="Chekni yopish", exact=True).click()
+        image.wait_for(state="detached")
     upload(b"abc")
     operator.get_by_label("Rad etish sababi").fill("QA check again")
     operator.get_by_role("button",name="Chekni rad etish").click()
@@ -76,7 +94,7 @@ with sync_playwright() as pw:
     operator.get_by_text("CLICK · To‘lov tasdiqlandi").wait_for()
     customer.get_by_role("button",name="Buyurtmalarim").click()
     customer.get_by_text("CLICK · To‘lov tasdiqlandi").wait_for()
-    print("PASS mobile CLICK stock approval, receipt, rejection, replacement, manual verification and customer status")
+    print("PASS mobile CLICK stock approval, cookie-only in-page receipt preview, rejection, replacement, manual verification and customer status")
     operator.get_by_role("button",name="Mahsulot qo‘shish",exact=True).click()
     operator.get_by_label("Mahsulot nomi").fill("QA telefon mahsuloti")
     operator.get_by_label("Narxi (so‘m)").fill("9200")
