@@ -1,3 +1,4 @@
+import {requestLimit,cleanExpiredSessions} from './request-limits.js';
 import {getStoreLocation} from './store-location.js';
 import {effectivePriceSql,mountPublicCatalogOffers,mountStaffCatalogOffers} from './catalog-offers.js';
 import {mountStaffDispatch,guardOrderStaff} from './staff-dispatch.js';
@@ -25,6 +26,10 @@ const prod=process.env.NODE_ENV==='production';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const fail=(status,code)=>{throw Object.assign(Error(code),{status,code})};
 app.disable('x-powered-by');
+// Hosted behind one ingress hop. For direct deployments explicitly set TRUST_PROXY=0.
+app.set('trust proxy',process.env.TRUST_PROXY==='0'?false:1);
+const sweep=setInterval(()=>void cleanExpiredSessions(db).catch(()=>console.warn(JSON.stringify({event:'expired_session_cleanup_failed'}))),300_000);
+sweep.unref();
 app.use((req,res,next)=>{
   res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'self' https://web.telegram.org"});
   if(req.path.startsWith('/api'))res.set('Cache-Control','no-store');
@@ -63,13 +68,10 @@ api.get('/store/contact',(_req,res)=>{
  const {address,mapUrl}=getStoreLocation();
  res.json({name:'Oken Market',phone:'+998910467712',...(address?{address}:{}),...(mapUrl?{mapUrl}:{})});
 });
-api.post('/session',async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
-const attempts=new Map();
-setInterval(()=>{for(const [key,item] of attempts)if(item.until<Date.now())attempts.delete(key)},60000).unref();
-mountStaffLogin(api,db,session,(req,res,next)=>{
- const attempt=attempts.get(req.ip)||{n:0,until:Date.now()+60000};attempts.set(req.ip,attempt);
- if(++attempt.n>10)fail(429,'retry_later');next();
-});
+api.post('/session',requestLimit(25,req=>!req.session&&req.ip),async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
+const staffIpLimit=requestLimit(30,req=>req.ip);
+const staffLoginLimit=requestLimit(10,req=>req.ip+'|'+String(req.body?.username??'').slice(0,40).toLowerCase());
+mountStaffLogin(api,db,session,(req,res,next)=>staffIpLimit(req,res,()=>staffLoginLimit(req,res,next)));
 mountPublicProductPhotos(api,db);
 api.get('/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
@@ -102,7 +104,7 @@ mountStaffDispatch(api,db);
 mountDriverQr(api,db,()=>telegram?.getBotUsername?.());
 mountDeliveryLive(api,db);
 api.post('/checkout/quote',async(req,res)=>res.json(await calculateOrder(db,req.body.items,req.body.shipping)));
-api.post('/orders',async(req,res)=>{
+api.post('/orders',requestLimit(60,req=>req.ip),requestLimit(15,req=>req.actor),async(req,res)=>{
  if(req.body?.payment_method==='click'&&process.env.CLICK_REQUIRE_TELEGRAM==='1'&&!req.session.telegram_id)fail(403,'click_login_required');
  const {created,...order}=await placeOrder(db,req.actor,req.body);
  if(created&&telegram?.notifyNewOrder)void Promise.resolve(telegram.notifyNewOrder(order.id)).catch(()=>{});
@@ -150,6 +152,6 @@ api.post('/staff/orders/:id/status',async(req,res)=>{
 });
 app.use(express.static('dist'));
 app.get('/business',(req,res)=>res.sendFile('index.html',{root:'dist'}));
-app.use((err,req,res,next)=>{const status=err instanceof z.ZodError?400:err.status||500;res.status(status).json({error:err instanceof z.ZodError?'invalid':status<500?err.code||'invalid':'server_error'});});
+app.use((err,req,res,next)=>{const status=err instanceof z.ZodError?400:err.status||500;if(status===429&&!res.hasHeader('Retry-After'))res.set('Retry-After','60');res.status(status).json({error:err instanceof z.ZodError?'invalid':status<500?err.code||'invalid':'server_error'});});
 const server=app.listen(Number(process.env.PORT||3000),()=>console.log(JSON.stringify({event:'listening',port:server.address().port})));
 process.on('SIGTERM',()=>server.close(async()=>{await telegram?.stopAlerts?.();await db.close();process.exit(0)}));
