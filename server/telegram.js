@@ -10,11 +10,11 @@ import {mountTelegramDeliveryLive} from './delivery-live.js';
 import {resolveDriverQr} from './driver-qr.js';
 import {driverFeed} from './delivery.js';
 import {taxiOffer,taxiAssigned} from './telegram-delivery.js';
-import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
+import {createHmac,timingSafeEqual} from 'node:crypto';
+import {telegramWebhook,startTelegramUpdateSweep} from './telegram-webhook.js';
 import {Telegraf} from 'telegraf';
 import {approveAndroidLink,bindAndroidLink,ownPhone} from './android-link.js';
 import {mountTelegramDelivery} from './telegram-delivery.js';
-const digest=value=>createHash('sha256').update(value).digest();
 export function verifyInitDataUser(raw,token,now=Math.floor(Date.now()/1000)){
  if(typeof raw!=='string'||raw.length>10000||!token)return null;
  const params=new URLSearchParams(raw);
@@ -66,7 +66,7 @@ export function mountTelegram(api,db,session,{
  const staff=mountTelegramStaff(bot,db);
  let alertWorker;
  const wakeAlerts=()=>alertWorker?.wake();
- mountTelegramDeliveryLive(bot,db);
+ const stopLiveSweep=mountTelegramDeliveryLive(bot,db);
  mountTelegramShop(bot,db,{onOrder:wakeAlerts});
  const isPrivate=ctx=>ctx.chat?.type==='private'&&ctx.chat.id===ctx.from?.id;
  const ru=ctx=>ctx.from?.language_code==='ru';
@@ -153,10 +153,8 @@ export function mountTelegram(api,db,session,{
  if(!body)return ctx.reply(ru?'Заказов пока нет':'Hozircha buyurtma yo‘q');
  return ctx.reply(body,{reply_markup:{inline_keyboard:[[{text:ru?'Статус и карта водителя':'Holat va haydovchi xaritasi',web_app:{url:new URL('/?tab=orders',url).href}}]]}});
  });
- api.post('/telegram/webhook',async(req,res)=>{
- if(!timingSafeEqual(digest(req.get('X-Telegram-Bot-Api-Secret-Token')||''),digest(secret)))return res.sendStatus(403);
- await bot.handleUpdate(req.body);res.sendStatus(200);
- });
+ api.post('/telegram/webhook',telegramWebhook(bot,db,{secret,token,source:'customer'}));
+ const stopWebhookSweep=startTelegramUpdateSweep(db);
  const webhookUrl=new URL('/api/v1/telegram/webhook',url).href;
  startup=initializeTelegramBot(bot,{
   webhookUrl,secret,register,eventPrefix:'telegram',allowedUpdates:['message','callback_query','edited_message'],
@@ -172,6 +170,6 @@ export function mountTelegram(api,db,session,{
   }
  });
  return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,async stopAlerts(){
-  startup.stop();staffBotUsername.stop?.();clearInterval(groupTimer);marketing.stop();await alertWorker?.stop();
+  startup.stop();staffBotUsername.stop?.();clearInterval(groupTimer);stopLiveSweep();stopWebhookSweep();marketing.stop();await alertWorker?.stop();
  }};
 }

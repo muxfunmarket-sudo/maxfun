@@ -1,9 +1,8 @@
-import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
+import {createHmac} from 'node:crypto';
+import {telegramWebhook,startTelegramUpdateSweep} from './telegram-webhook.js';
 import {Telegraf} from 'telegraf';
 import {mountTelegramStaff} from './staff-dispatch.js';
 import {activeTelegramStaff} from './staff-auth.js';
-
-const hash=value=>createHash('sha256').update(value).digest();
 
 // Identity and workers do not depend on whether this process owns webhook setup.
 export function initializeTelegramBot(bot,{webhookUrl,secret,allowedUpdates,register,eventPrefix,onIdentity}){
@@ -71,14 +70,11 @@ export function mountDedicatedStaffBot(api,db,{
   void staff.sendWelcomeApk(ctx).catch(()=>{});
  });
  bot.command('id',ctx=>{if(privateChat(ctx))return ctx.reply('Telegram ID: '+String(ctx.from.id),{protect_content:true})});
- api.post(path,async(req,res)=>{
-  if(!timingSafeEqual(hash(req.get('X-Telegram-Bot-Api-Secret-Token')||''),hash(secret)))return res.sendStatus(403);
-  try{await bot.handleUpdate(req.body);res.sendStatus(200)}
-  catch{console.warn(JSON.stringify({event:'telegram_staff_update_failed'}));res.sendStatus(500)}
- });
+ api.post(path,telegramWebhook(bot,db,{secret,token,source:'staff'}));
+ const stopSweep=customerToken?()=>{}:startTelegramUpdateSweep(db);
  const startup=initializeTelegramBot(bot,{
   webhookUrl,secret,register,eventPrefix:'telegram_staff',allowedUpdates:['message','callback_query'],
   onIdentity(identity){username=identity.username;}
  });
- return Object.assign(()=>username,startup);
+ return Object.assign(()=>username,startup,{stop(){startup.stop();stopSweep();}});
 }

@@ -12,7 +12,7 @@ import {guardOrderStaff,mountStaffDispatch,mountTelegramStaff} from '../staff-di
 test('staff group and panel share atomic claim, with verified actors and no customer details in alerts',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','012_staff_dispatch.sql','017_staff_telegram_auth.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','012_staff_dispatch.sql','017_staff_telegram_auth.sql','035_telegram_webhook_updates.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  const workers={owner:randomUUID(),operator:randomUUID(),other:randomUUID(),cashier:randomUUID()};
@@ -154,7 +154,7 @@ test('staff group and panel share atomic claim, with verified actors and no cust
  }finally{bot.telegram.sendMessage=sendOriginal}
  let privateStart,privateClaim,accepted=0;
  const fakeApi={post(path,handler){assert.equal(path,'/telegram/staff/webhook');this.handler=handler}};
- const privateBot={telegram:{},start(fn){privateStart=fn},command(){},action(regex,fn){if(typeof regex!=='string')privateClaim=async(ctx,value)=>fn({...ctx,match:regex.exec(value)})},async handleUpdate(){accepted++}};
+ const privateBot={telegram:{async getMe(){return {id:7,is_bot:true,username:'synthetic_staff_bot'}},async getWebhookInfo(){return {url:''}}},start(fn){privateStart=fn},command(){},action(regex,fn){if(typeof regex!=='string')privateClaim=async(ctx,value)=>fn({...ctx,match:regex.exec(value)})},async handleUpdate(){accepted++}};
  const config={token:'staff-token-for-test',customerToken:'customer-token-for-test',sharedSecret:'test-only-secret',publicOrigin:'https://staff.example.test',register:false,makeBot:()=>privateBot};
  assert.equal(mountDedicatedStaffBot(fakeApi,db,{...config,token:config.customerToken})(),null);
  assert.equal(fakeApi.handler,undefined);
@@ -162,7 +162,7 @@ test('staff group and panel share atomic claim, with verified actors and no cust
  const appSecret=createHmac('sha256',config.sharedSecret).update('maxfun-staff-webhook\n'+config.token).digest('hex');
  const webhook=async header=>{
   let response;
-  await fakeApi.handler({get:()=>header,body:{}},{sendStatus(n){response=n}});
+  await fakeApi.handler({get:()=>header,body:{update_id:101}},{set(){},sendStatus(n){response=n}});
   return response;
  };
  assert.equal(await webhook(config.sharedSecret),403);
