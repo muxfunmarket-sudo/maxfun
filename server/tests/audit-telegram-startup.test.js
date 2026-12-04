@@ -21,7 +21,7 @@ function harness(){
   return bot;
  }
  const db={
-  async transaction(work){sweeps++;return work({async query(){return {rows:[]}}});},
+  async transaction(work){return work({async query(sql){if(sql.includes('FROM staff_order_alerts'))sweeps++;return {rows:[]}}});},
   async query(sql){
    if(sql.includes('FROM telegram_offer_deliveries'))marketingSweeps++;
    return {rows:[]};
