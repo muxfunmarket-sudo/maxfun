@@ -37,7 +37,8 @@ export async function deliverOneStaffAlert(db,deliver){
   },
  };
  try{
-  await deliver(id,ledger);
+  const delivered=await deliver(id,ledger);
+  if(delivered===false)warning('staff_alert_no_new_destination');
   await db.query('UPDATE staff_order_alerts SET finished_at=now(),lease_token=NULL,lease_until=NULL WHERE order_id=$1 AND lease_token=$2',[id,token]);
  }catch{
   const attempt=job.attempts+1;

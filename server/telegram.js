@@ -67,7 +67,7 @@ export function mountTelegram(api,db,session,{
  const bot=makeBot(token);
  const marketing=mountTelegramMarketing(bot,db,{loadOffers:listPublicOffers,publicOrigin:url,enabled:marketingEnabled});
  const delivery=mountTelegramDelivery(bot,db);
- const staff=mountTelegramStaff(bot,db);
+ const staff=mountTelegramStaff(bot,db,{getStaffTelegram:()=>staffBotUsername.getTelegram?.()});
  let alertWorker,reminders,customerNotices,cancelNotices;
  const wakeAlerts=()=>alertWorker?.wake();
  const stopLiveSweep=mountTelegramDeliveryLive(bot,db);

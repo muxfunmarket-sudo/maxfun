@@ -101,7 +101,7 @@ const safeItem=name=>Array.from(String(name??'').replace(/[\u0000-\u001f\u007f-\
 const allowedGroup=chat=>['group','supergroup'].includes(chat?.type)&&!chat.username&&!chat.active_usernames?.length&&!chat.is_forum;
 const isPrivate=ctx=>ctx.chat?.type==='private'&&String(ctx.chat.id)===String(ctx.from?.id)&&telegramID.safeParse(String(ctx.from?.id)).success;
 const choose=(ctx,uz,ru)=>String(ctx.from?.language_code||'').startsWith('ru')?ru:uz;
-export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_URL,deliverApk=sendStaffApk,dedicated=false}={}){
+export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_URL,deliverApk=sendStaffApk,dedicated=false,getStaffTelegram}={}){
  mountOwnerReport(bot,db);
  function appButton(ctx){
   let url;try{url=new URL('/business',publicOrigin);}catch{return null;}
@@ -255,10 +255,26 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
   if(dedicated)return privateOrders(ctx);
   try{await ctx.editMessageReplyMarkup({inline_keyboard:[]})}catch{}
  });
- function sendStaffAlert(chat,text,extra,bounded){
-  if(bounded&&typeof bot.telegram.callApi==='function')
-   return bot.telegram.callApi('sendMessage',{chat_id:chat,text,...extra},{signal:AbortSignal.timeout(12000)});
-  return bot.telegram.sendMessage(chat,text,extra);
+ function sendStaffAlert(chat,text,extra,bounded,transport=bot.telegram){
+  if(bounded&&typeof transport.callApi==='function')
+   return transport.callApi('sendMessage',{chat_id:chat,text,...extra},{signal:AbortSignal.timeout(12000)});
+  return transport.sendMessage(chat,text,extra);
+ }
+ async function sendPrivateStaffAlert(to,text,id,ledger){
+  const options=(label,data)=>({protect_content:true,reply_markup:{inline_keyboard:[[{text:label,callback_data:data}]]}});
+  const dedicatedTransport=getStaffTelegram?.();
+  if(dedicatedTransport){
+   try{
+    await sendStaffAlert(to,text,options('Buyurtmani olish',claimPrefix+id),ledger,dedicatedTransport);
+    return;
+   }catch(error){
+    // Telegram rejected this send: they may have started only the customer bot.
+    // A timeout or rate limit is retried by the ledger, not routed twice immediately.
+    const code=Number(error?.response?.error_code??error?.status);
+    if(![400,401,403,404].includes(code))throw error;
+   }
+  }
+  await sendStaffAlert(to,text,options('Buyurtmalar', 'staff:orders'),ledger);
  }
  async function notifyNewOrder(id,ledger){
   if(!z.uuid().safeParse(id).success)return false;
@@ -277,7 +293,7 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
      if(ledger&&await ledger.alreadySent(to))return false;
      const who=await activeTelegramStaff(db,to);
      if(!eligible(who?.role))return false;
-     await sendStaffAlert(to,alert,{protect_content:true,reply_markup:{inline_keyboard:[[{text:'Buyurtmalar',callback_data:'staff:orders'}]]}},ledger);
+     await sendPrivateStaffAlert(to,alert,id,ledger);
      if(ledger)await ledger.markSent(to);
      return true;
     }));
