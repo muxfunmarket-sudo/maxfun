@@ -51,6 +51,7 @@ test('audit A4: checkout requires 5 characters or a location accurate to 100 m, 
  await db.query("UPDATE deliveries SET status='offered' WHERE order_id=$1",[placed.id]);
  await db.exec(`INSERT INTO telegram_customers(id,phone) VALUES (101,'+998000000003'),(102,'+998000000004');
  INSERT INTO delivery_drivers(telegram_id,name,approved) VALUES (101,'QA Driver One',true),(102,'QA Driver Two',true)`);
+ for(const file of (await readdir(migrations)).sort())if(['033','034'].includes(file.slice(0,3)))await apply(db,file);
  const feed=await driverFeed(db,101);
  assert.equal(feed.offers.find(o=>o.order_id===placed.id).accuracy_m,undefined);
  assert.ok(!taxiOffer(feed.offers.find(o=>o.order_id===placed.id)).text.includes('±'));
