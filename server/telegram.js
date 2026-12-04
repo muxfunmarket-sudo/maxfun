@@ -2,7 +2,7 @@ import {startCancellationNotices} from './customer-cancel.js';
 import {sendPrivateTelegramNotice} from './order-notification-worker.js';
 import {startCustomerOrderNotices} from './customer-order-notices.js';
 import {startStaffOrderReminders} from './staff-order-reminders.js';
-import {getStoreLocation} from './store-location.js';
+import {makeCustomerWelcome} from './telegram-entry.js';
 import {initializeTelegramBot,mountDedicatedStaffBot} from './telegram-staff-bot.js';
 import {mountTelegramMarketing} from './telegram-marketing.js';
 import {listPublicOffers} from './catalog-offers.js';
@@ -75,22 +75,9 @@ export function mountTelegram(api,db,session,{
  const isPrivate=ctx=>ctx.chat?.type==='private'&&ctx.chat.id===ctx.from?.id;
  const ru=ctx=>ctx.from?.language_code==='ru';
  const choose=(ctx,uz,rus)=>ru(ctx)?rus:uz;
- const welcome=async ctx=>{
-  const buttons=[[{text:choose(ctx,'Do‘konni ochish','Открыть магазин'),web_app:{url}}]];
-  if(apkUrl){
-    buttons.push([{text:choose(ctx,'Android APK’ni yuklash','Скачать APK для Android'),url:apkUrl}]);
-  }
-  buttons.push([{text:choose(ctx,'Telefon raqamni tasdiqlash','Подтвердить номер телефона'),callback_data:'verify-phone'}]);
-  buttons.push([{text:choose(ctx,'Bot ichida buyurtma','Заказать в боте'),callback_data:'shop:menu'}]);
-  const {mapUrl}=getStoreLocation();
-  if(mapUrl)buttons.push([{text:choose(ctx,'Oken Market xaritada','Oken Market на карте'),url:mapUrl}]);
-  buttons.push([{text:choose(ctx,'Haydovchilar','Водителям'),callback_data:'taxi:menu'}]);
-  buttons.push([marketing.settingsButton(ctx)]);
-  const staffButtons=await staff.welcomeButtons(ctx),dedicated=staffBotUsername();
-  if(dedicated&&staffButtons.length)buttons.push([{text:choose(ctx,'Xodimlar botini ochish','Открыть бот сотрудников'),url:'https://t.me/'+dedicated}]);
-  else buttons.push(...staffButtons);
-  return ctx.reply(choose(ctx,'MAXFUN · 24/7. Android ilovasiga kirish uchun uni ochib Telegram orqali ulaning.','MAXFUN · 24/7. Для входа откройте Android-приложение и подключитесь через Telegram.'),{reply_markup:{inline_keyboard:buttons}});
- };
+ const entry=makeCustomerWelcome({url,staff,staffBotUsername,marketing,apkUrl});
+ entry.mount(bot);
+ const welcome=entry.open;
  const requestPhone=ctx=>ctx.reply(choose(ctx,
   'MAXFUN ilovasiga ulanish uchun o‘z Telegram raqamingizni tugma orqali yuboring. Biz uni hisobingizni tasdiqlash uchun saqlaymiz.',
   'Для входа в MAXFUN отправьте свой номер Telegram кнопкой. Номер сохраняется для подтверждения аккаунта.'),
