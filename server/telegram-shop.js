@@ -4,6 +4,7 @@ import {listPublicProducts} from './catalog.js';
 import {effectivePriceSql} from './catalog-offers.js';
 import {ownPhone} from './android-link.js';
 import {isAccurateAddressGps} from './delivery.js';
+import {clickEnabled} from './payments.js';
 
 const ID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const TG=/^[1-9]\d{0,15}$/;
@@ -21,16 +22,16 @@ const displayCategories=Object.entries(categories).filter(([id])=>!['water','sof
 const isPrivate=c=>c.chat?.type==='private'&&String(c.chat.id)===String(c.from?.id)&&TG.test(String(c.from?.id));
 const say=(c,u,r,e)=>{const language=String(c.from?.language_code||'');return language.startsWith('ru')?r:language.startsWith('en')&&e?e:u;};
 const tidy=(v,n)=>String(v??'').replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/g,' ').trim().slice(0,n);
-const money=(c,a)=>Number(a).toLocaleString('ru-RU')+say(c,' so‘m',' сум');
+const money=(c,a)=>Number(a).toLocaleString('ru-RU')+say(c,' so‘m',' сум',' UZS');
 const rev=()=>randomBytes(6).toString('hex');
 const fresh=()=>({request_key:randomUUID(),actor:randomBytes(32).toString('hex'),revision:rev(),phase:'cart',items:[],shipping:null,quote:null,placed_order:null});
 const label=(c,p)=>tidy(say(c,p.name_uz,p.name_ru||p.name_uz),60);
-const btn=(c,d,op,u,r,id)=>({text:say(c,u,r),callback_data:'s:'+d.revision+':'+op+(id?':'+id:'')});
+const btn=(c,d,op,u,r,id,e)=>({text:say(c,u,r,e),callback_data:'s:'+d.revision+':'+op+(id?':'+id:'')});
 const keyboard=rows=>({reply_markup:{inline_keyboard:rows}});
 const markup=s=>s?JSON.stringify(s):null;
 const once=ctx=>Number.isSafeInteger(ctx.update?.update_id)?ctx.update.update_id:null;
-const cartButton=(c,d)=>btn(c,d,'cart','Savat','Корзина');
-const resetButton=(c,d)=>btn(c,d,'ship','Yetkazish turini tanlash','Выбрать способ получения');
+const cartButton=(c,d)=>btn(c,d,'cart','Savat','Корзина',null,'Cart');
+const resetButton=(c,d)=>btn(c,d,'ship','Yetkazish turini tanlash','Выбрать способ получения',null,'Change delivery method');
 const choiceButtons=(c,d)=>[[btn(c,d,'pickup','Do‘kondan olish','Самовывоз')],[btn(c,d,'delivery','Yetkazib berish','Доставка')],[cartButton(c,d)]];
 
 async function save(tx,id,d,update){
@@ -74,18 +75,29 @@ const addressPrompt=(c,weak=false)=>[weak
  ?say(c,'Lokatsiya yetarlicha aniq emas. Manzil va mo‘ljalni yozing.','Геолокация недостаточно точная. Введите адрес и ориентир.','The location is not accurate enough. Enter your address and a landmark.')
  :say(c,'Aniq lokatsiyani yuboring yoki mahalla, ko‘cha, uy va mo‘ljalni bitta xabarda yozing.','Отправьте точную геолокацию или напишите район, улицу, дом и ориентир одним сообщением.','Send your precise location or enter your address and a landmark in one message.'),
  {reply_markup:{keyboard:[[{text:say(c,'Lokatsiyamni yuborish','Отправить геолокацию','Send my location'),request_location:true}],[{text:returnLabel(c)}]],one_time_keyboard:true,resize_keyboard:true}}];
-const review=c=>say(c,'Naqd buyurtmani tasdiqlash','Подтверждение заказа наличными');
-function reviewCard(c,d){
+function reviewCard(c,d,{click=false,warning}={}){
  const q=d.quote;
- const list=[review(c),...q.lines.map(line=>tidy(line.name,70)+' × '+line.quantity+' · '+money(c,line.price*line.quantity))];
+ const list=[say(c,'Buyurtmani tekshiring','Проверьте заказ','Review your order'),...q.lines.map(line=>tidy(line.name,70)+' × '+line.quantity+' · '+money(c,line.price*line.quantity))];
  if(d.shipping.mode==='delivery'){
-  list.push(d.shipping.address?say(c,'Manzil: ','Адрес: ')+tidy(d.shipping.address,170):say(c,'Yetkazish lokatsiyasi olindi.','Геолокация доставки получена.'));
-  list.push(q.customer_pays_taxi?say(c,'Taxi haqini haydovchiga alohida to‘laysiz. Narxini haydovchi bilan kelishasiz.','Такси оплачивается отдельно водителю. Стоимость согласуйте с водителем.'):say(c,'Yetkazish: ','Доставка: ')+money(c,q.delivery_fee??0));
- }else list.push(say(c,'Do‘kondan olib ketish','Самовывоз'));
- list.push((q.customer_pays_taxi?say(c,'Mahsulotlar jami: ','Итого за товары: '):say(c,'Jami: ','Итого: '))+money(c,q.total));
- return [list.join('\n'),{...keyboard([[btn(c,d,'confirm','Tasdiqlash','Подтвердить')],[cartButton(c,d),resetButton(c,d)]]),protect_content:true}];
+  list.push(d.shipping.address?say(c,'Manzil: ','Адрес: ','Address: ')+tidy(d.shipping.address,170):say(c,'Yetkazish lokatsiyasi olindi.','Геолокация доставки получена.','Delivery location received.'));
+  list.push(q.customer_pays_taxi?say(c,'Taxi haqini haydovchiga alohida to‘laysiz. Narxini haydovchi bilan kelishasiz.','Такси оплачивается отдельно водителю. Стоимость согласуйте с водителем.','Pay the taxi driver separately. Agree the fare with the driver.'):say(c,'Yetkazish: ','Доставка: ','Delivery: ')+money(c,q.delivery_fee??0));
+ }else list.push(say(c,'Do‘kondan olib ketish','Самовывоз','Store pickup'));
+ list.push((q.customer_pays_taxi?say(c,'Mahsulotlar jami: ','Итого за товары: ','Goods total: '):say(c,'Jami: ','Итого: ','Total: '))+money(c,q.total));
+ if(warning)list.push(warning);
+ if(click)list.push(say(c,'CLICK: do‘kon tasdiqlagach to‘laysiz.','CLICK: оплатите после подтверждения магазина.','CLICK: pay after the store confirms.'));
+ const methods=[[btn(c,d,'confirm','Naqd buyurtma berish','Заказать с оплатой наличными','cash','Order with cash')]];
+ if(click)methods.push([btn(c,d,'confirm','CLICK bilan buyurtma berish','Заказать с оплатой через CLICK','click','Order with CLICK')]);
+ return [list.join('\n'),{...keyboard([...methods,[cartButton(c,d),resetButton(c,d)]]),protect_content:true}];
 }
-const success=(c,d)=>[say(c,'Buyurtma qabul qilindi: #','Заказ принят: #')+String(d.placed_order).slice(0,8),keyboard([[btn(c,d,'new','Yangi buyurtma','Новый заказ')]])];
+function ordersUrl(origin){
+ try{const url=new URL(origin);return url.protocol==='https:'&&!url.username&&!url.password?new URL('/?tab=orders',url).href:null;}
+ catch{return null;}
+}
+function success(c,d,url){
+ const rows=[[btn(c,d,'new','Yangi buyurtma','Новый заказ',null,'New order')]];
+ if(url)rows.unshift([{text:say(c,'Buyurtma holati va to‘lov','Статус заказа и оплата','Order status and payment'),web_app:{url}}]);
+ return [say(c,'Buyurtma qabul qilindi: #','Заказ принят: #','Order received: #')+String(d.placed_order).slice(0,8),{...keyboard(rows),protect_content:true}];
+}
 const nextShipping=(c,d)=>[say(c,'Buyurtmani qanday olasiz?','Как получите заказ?'),keyboard(choiceButtons(c,d))];
 async function phoneOf(tx,id){
  const phone=(await tx.query('SELECT phone FROM telegram_customers WHERE id=$1',[id])).rows[0]?.phone;
@@ -93,7 +105,10 @@ async function phoneOf(tx,id){
 }
 const recoverable=e=>['price_changed','product_unavailable','delivery_unavailable','address_required'].includes(e?.code||e?.message);
 
-export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place=placeOrder}={}){
+export function mountTelegramShop(bot,db,{onOrder,publicOrigin,calculate=calculateOrder,place=placeOrder}={}){
+ const url=ordersUrl(publicOrigin);
+ const canClick=()=>!!url&&clickEnabled();
+ const clickUnavailable=c=>say(c,'CLICK hozir mavjud emas. Buyurtma yuborilmadi.','CLICK сейчас недоступен. Заказ не отправлен.','CLICK is currently unavailable. The order was not placed.');
  const safe=fn=>async(ctx,next)=>{
   if(!isPrivate(ctx))return next?.();
   let result;
@@ -120,12 +135,13 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
    return result;
   });
  }
- async function showReview(tx,c,d){
+ const priceChanged=c=>say(c,'Narx o‘zgardi. Yangi summani tekshirib, to‘lov usulini qayta tanlang.','Цена изменилась. Проверьте сумму и снова выберите способ оплаты.','The price changed. Review the total and choose a payment method again.');
+ async function showReview(tx,c,d,warning){
   try{
    const q=await calculate(tx,d.items,d.shipping);
    d.quote={total:q.total,delivery_fee:q.delivery_fee??0,customer_pays_taxi:!!q.customer_pays_taxi,lines:q.lines};
    d.phase='review';
-   return reviewCard(c,d);
+   return reviewCard(c,d,{click:canClick(),warning});
   }catch(e){
    if(!recoverable(e))throw e;
    if(e.code==='address_required'){d.phase='address';d.quote=null;d.shipping=null;return addressPrompt(c,true);}
@@ -136,8 +152,8 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
  function revise(d,phase='cart'){d.revision=rev();d.phase=phase;if(phase==='cart'){d.quote=null;d.shipping=null;}}
  async function menu(c,id){
   return run(c,id,async(tx,d)=>{
-   if(d.phase==='done')return {reply:success(c,d)};
-   if(d.phase==='review')return {reply:reviewCard(c,d)};
+   if(d.phase==='done')return {reply:success(c,d,url)};
+   if(d.phase==='review')return {reply:reviewCard(c,d,{click:canClick()})};
    if(d.phase==='phone')return {reply:phonePrompt(c)};
    if(d.phase==='address')return {reply:addressPrompt(c)};
    return {reply:await cart(tx,c,d)};
@@ -149,30 +165,47 @@ export function mountTelegramShop(bot,db,{onOrder,calculate=calculateOrder,place
   await c.answerCbQuery().catch(()=>{});
   return run(c,id,async(tx,d)=>{
    const [,version,op,key]=c.match;
-   if(d.phase==='done'&&op!=='new')return {reply:success(c,d)};
+   if(d.phase==='done'&&op!=='new')return {reply:success(c,d,url)};
    if(d.revision!==version)return {reply:[say(c,'Bu tugma eskirgan. /shop orqali davom eting.','Эта кнопка устарела. Продолжите через /shop.')]};
    if(op==='confirm'){
     if(d.phase!=='review'||!d.quote)return {};
+    if(!key){
+     d.revision=rev();
+     return {reply:reviewCard(c,d,{click:canClick()})};
+    }
+    if(!['cash','click'].includes(key))return {};
+    const paymentMethod=key;
+    if(paymentMethod==='click'&&!canClick()){
+     d.revision=rev();
+     return {reply:reviewCard(c,d,{warning:clickUnavailable(c)})};
+    }
     const phone=await phoneOf(tx,id);
     if(!phone){revise(d,'phone');return {reply:phonePrompt(c)};}
     await tx.query('SELECT id FROM products WHERE id=ANY($1::uuid[]) AND archived_at IS NULL ORDER BY id FOR UPDATE',[d.items.map(i=>i.id)]);
     if(d.shipping.mode==='delivery')await tx.query('SELECT singleton FROM delivery_settings WHERE singleton FOR SHARE');
     let current;
     try{current=await calculate(tx,d.items,d.shipping);}
-    catch(e){if(!recoverable(e))throw e;d.revision=rev();return {reply:await showReview(tx,c,d)};}
+    catch(e){if(!recoverable(e))throw e;d.revision=rev();return {reply:await showReview(tx,c,d,e.code==='price_changed'?priceChanged(c):undefined)};}
     if(current.total!==d.quote.total||(current.delivery_fee??0)!==d.quote.delivery_fee||!!current.customer_pays_taxi!==!!d.quote.customer_pays_taxi||
      JSON.stringify(current.lines.map(i=>[i.id,i.quantity,i.price,i.name]))!==JSON.stringify(d.quote.lines.map(i=>[i.id,i.quantity,i.price,i.name]))){
      d.revision=rev();
-     return {reply:await showReview(tx,c,d)};
+     return {reply:await showReview(tx,c,d,priceChanged(c))};
     }
-    const data={key:d.request_key,name:tidy([c.from.first_name,c.from.last_name].filter(Boolean).join(' '),100)||say(c,'Xaridor','Покупатель'),phone,items:d.items,payment_method:'cash',total:d.quote.total,shipping:d.shipping};
+    const data={key:d.request_key,name:tidy([c.from.first_name,c.from.last_name].filter(Boolean).join(' '),100)||say(c,'Xaridor','Покупатель'),phone,items:d.items,payment_method:paymentMethod,total:d.quote.total,shipping:d.shipping};
     // Use the same connection and transaction as the locked draft. The order and completion marker commit together.
     await tx.query('INSERT INTO sessions(digest,expires,telegram_id) VALUES($1,now()+interval \'180 days\',$2) ON CONFLICT DO NOTHING',[d.actor,id]);
     let order;
     try{order=await place({query:tx.query.bind(tx),transaction:f=>f(tx)},d.actor,data);}
-    catch(e){if(!recoverable(e))throw e;d.revision=rev();return {reply:await showReview(tx,c,d)};}
+    catch(e){
+     if(e.code==='click_unavailable'||e.code==='click_total_limit'){
+      d.revision=rev();
+      const warning=e.code==='click_unavailable'?clickUnavailable(c):say(c,'Buyurtma summasi CLICK limitidan oshdi. Buyurtma yuborilmadi.','Сумма превышает лимит CLICK. Заказ не отправлен.','The total exceeds the CLICK limit. The order was not placed.');
+      return {reply:reviewCard(c,d,{warning})};
+     }
+     if(!recoverable(e))throw e;d.revision=rev();return {reply:await showReview(tx,c,d,e.code==='price_changed'?priceChanged(c):undefined)};
+    }
     d.placed_order=order.id;d.phase='done';d.quote=null;d.items=[];d.shipping=null;
-    return {reply:success(c,d),order};
+    return {reply:success(c,d,url),order};
    }
    if(op==='new'){
     if(d.phase!=='done')return {};

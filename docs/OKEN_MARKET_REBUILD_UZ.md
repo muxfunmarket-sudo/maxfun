@@ -22,9 +22,15 @@ Jonli eski versiyada cheklangan log namunasida 3 ta POST /api/v1/orders 200 javo
 
 Referenslar: [Max Way](https://maxway.uz/en) manzil/yetkazish va savat; [Korzinka Go](https://www.korzinka.uz/go/uz) katalogdan yetkazish; [Uzum Tezkor](https://uzumtezkor.uz/uz/orders) va [Yandex Eats](https://yandex.uz/legal/termsofuse_eda/uz/) buyurtma holat ko‘rinishi. Ularning kodi, rasmi, narxi yoki ETA ko‘chirilmadi. [Telegram Mini Apps](https://core.telegram.org/bots/webapps): ixtiyoriy LocationManager, bosh ekran yorlig‘i. Reklama roziligi tranzaksion xabar uchun shart emas.
 
+## Telegram chatida to‘lov va xodim bildirishnomalari
+
+- Xaridor chatda buyurtma yakunida naqd yoki CLICKni tanlaydi. CLICK faqat do‘konda sozlangan bo‘lsa chiqadi. CLICK tanlanganda savat yo‘qolmaydi: buyurtma chatda yaratiladi, xaridor «Buyurtmalarim» Mini App’ida o‘sha buyurtmani ko‘radi. Rekvizit va yakuniy summa faqat xodim mahsulotni tekshirgach chiqadi. Chek yuklanishi to‘lov tasdiqlangani degani emas.
+- Ega xodimni `/staff_add ID` bilan tayinlaydi va buyruq javobidagi xodim boti havolasini ulashadi. Xodim Start bosib «Yangi va faol buyurtmalar»ni ochadi. Bo‘sh ro‘yxat kirish ishlayotganini bildiradi, bildirishnoma yetib borishini emas.
+- Yangi buyurtma xabari, 5 va 10 daqiqalik eslatma va bekor qilish xabari shaxsiy chatda avval xodim botiga yo‘naltiriladi. Telegram yuborishni aniq rad etsa, mijoz boti zaxira yo‘l bo‘ladi. Telegram kutishni so‘rasa yoki yuborish natijasi noaniq bo‘lsa, darhol ikkinchi botdan yuborilmaydi. Guruh alohida qoladi.
+
 ## Pilot va keyingi ish
 
 - P0: GitHub CI o‘tgach, server-only xabar tuzatishini xususiyatlar relizidan alohida qo‘llang. Xodim Main yoki dedicated botdan aynan qaysi xabar qolganini tekshirsin. Guruh ruxsati alohida. Tizim panelidagi oldingi buyurtmalarni ko‘rish mumkin.
-- Ega tasdiqlagan bir dona sinovda avval olib ketish naqd, keyin kelishilgan taxi orqali naqd. Bitta xodim oladi; bitta tayinlangan haydovchi maxfiy manzil oladi. Mijoz ma’lumotlari/loglar ortiqcha o‘qilmaydi. Ruxsatsiz jonli buyurtma, to‘lov yoki reklama yo‘q.
+- Birinchi jonli tekshiruv: faqat ega rozi bo‘lganda, bitta «SINOV» buyurtmasi va bitta xodim telefoniga xabar. Pul olinmaydi, taxi chaqirilmaydi. Haqiqiy taxi topshiruvini alohida kelishish kerak; faqat tayinlangan haydovchi maxfiy manzilni oladi. Ruxsatsiz jonli buyurtma, to‘lov yoki reklama yo‘q.
 - Mini App asosiy. APK faqat qo‘shimcha: bir xil paket ID + doimiy imzo + yuqoriroq versionCode. Android o‘rnatuvchisi tasdiqlanadi. Eski debug imzosi mos kelmasa yangi relizga o‘tishda bir martalik qayta o‘rnatish. Qurilmada A ustiga B sinovidan oldin release tarqatilmaydi. [Rasmiy Android talablari](https://developer.android.com/google/play/app-updates).
 - Keyin: real chegirma, ixtiyoriy opt-in, xavfsiz takror buyurtma. Murakkab bonus, batching, dinamik va'da, ommaviy reklamani yuklamang. Server commit xatolari, takror yuborish, xabar kechikishi va birinchi xodim olguncha vaqtni o‘lchang. Analitikaga telefon, ism, manzil yoki chek kiritmang.

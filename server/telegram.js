@@ -71,7 +71,7 @@ export function mountTelegram(api,db,session,{
  let alertWorker,reminders,customerNotices,cancelNotices;
  const wakeAlerts=()=>alertWorker?.wake();
  const stopLiveSweep=mountTelegramDeliveryLive(bot,db);
- mountTelegramShop(bot,db,{onOrder:wakeAlerts});
+ mountTelegramShop(bot,db,{onOrder:wakeAlerts,publicOrigin:url});
  const isPrivate=ctx=>ctx.chat?.type==='private'&&ctx.chat.id===ctx.from?.id;
  const ru=ctx=>ctx.from?.language_code==='ru';
  const choose=(ctx,uz,rus)=>ru(ctx)?rus:uz;
