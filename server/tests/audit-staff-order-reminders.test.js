@@ -36,7 +36,15 @@ test('staff reminders escalate at synthetic minutes 5 and 10, stop at claim or c
  await db.query("UPDATE orders SET status='cancelled' WHERE id=$1",[cancelled]);
  const calls=[];
  const bot={async sendMessage(to,text,extra){calls.push({to,text,extra});}};
- const drain=async()=>{for(let i=0;i<15;i++)if(!await deliverOneStaffReminder(db,bot))return;throw Error('reminders did not drain');};
+ const telegramError=code=>Object.assign(Error('synthetic response'),{response:{error_code:code,parameters:{retry_after:5}}});
+ const routeCalls=[];
+ const staffBot={async callApi(method,payload,{signal}){
+  assert.equal(method,'sendMessage'); assert.ok(signal instanceof AbortSignal);
+  routeCalls.push(payload.chat_id);
+  if(payload.chat_id==='101')throw telegramError(403);
+  calls.push({to:payload.chat_id,text:payload.text,extra:payload});
+ }};
+ const drain=async()=>{for(let i=0;i<15;i++)if(!await deliverOneStaffReminder(db,staffBot,{customerTelegram:bot}))return;throw Error('reminders did not drain');};
  assert.equal(await deliverOneStaffReminder(db,bot),false);
  await db.query("UPDATE staff_order_reminders SET due_at=now()-interval '1 second' WHERE stage=5");
  await drain();await drain();
@@ -45,6 +53,7 @@ test('staff reminders escalate at synthetic minutes 5 and 10, stop at claim or c
  await db.query("UPDATE staff_order_reminders SET due_at=now()-interval '1 second' WHERE stage=10");
  await drain();await drain();
  assert.deepEqual(calls.map(x=>x.to),['101','102']);
+ assert.deepEqual(routeCalls,['101','102']);
  assert.ok(calls.every(x=>x.extra.protect_content&&!/Fixture buyer|998000000000/.test(x.text)));
  assert.equal((await db.query("SELECT count(*)::int AS n FROM staff_order_reminder_deliveries WHERE state='sent'")).rows[0].n,2);
 
@@ -52,13 +61,22 @@ test('staff reminders escalate at synthetic minutes 5 and 10, stop at claim or c
  await db.query("UPDATE staff_order_reminders SET due_at=now()-interval '1 second' WHERE stage=5 AND order_id=$1",[retry]);
  let retries=0;
  const rateLimited={async sendMessage(){retries++;throw Object.assign(Error('synthetic rate limit'),{response:{error_code:429,parameters:{retry_after:5}}});}};
- assert.equal(await deliverOneStaffReminder(db,rateLimited),true);
- assert.equal(await deliverOneStaffReminder(db,rateLimited),false);
- assert.equal(retries,1);
+ assert.equal(await deliverOneStaffReminder(db,rateLimited,{customerTelegram:bot}),true);
+ assert.equal(await deliverOneStaffReminder(db,rateLimited,{customerTelegram:bot}),false);
+ assert.equal(retries,1);assert.equal(calls.length,2);
  // A claim during the retry interval must stop later messages.
  await db.query('UPDATE orders SET claimed_by=$2 WHERE id=$1',[retry,worker]);
  await db.query("UPDATE staff_order_reminder_deliveries SET next_attempt_at=now()-interval '1 second' WHERE order_id=$1",[retry]);
- assert.equal(await deliverOneStaffReminder(db,rateLimited),true);
- assert.equal(retries,1);
+ assert.equal(await deliverOneStaffReminder(db,rateLimited,{customerTelegram:bot}),true);
+ assert.equal(retries,1);assert.equal(calls.length,2);
  assert.equal((await db.query('SELECT state FROM staff_order_reminder_deliveries WHERE order_id=$1',[retry])).rows[0].state,'skipped');
+ const timeoutOrder=await makeOrder();
+ await db.query("UPDATE staff_order_reminders SET due_at=now()-interval '1 second' WHERE stage=10 AND order_id=$1",[timeoutOrder]);
+ let attempts=0;
+ const ambiguous={async sendMessage(){attempts++;throw new DOMException('synthetic timeout','TimeoutError');}};
+ const processTimeout=()=>deliverOneStaffReminder(db,ambiguous,{customerTelegram:bot});
+ assert.equal(await processTimeout(),true);
+ assert.equal(await processTimeout(),false);
+ assert.equal(attempts,1);assert.equal(calls.length,2);
+ assert.equal((await db.query('SELECT state FROM staff_order_reminder_deliveries WHERE order_id=$1',[timeoutOrder])).rows[0].state,'failed');
 });

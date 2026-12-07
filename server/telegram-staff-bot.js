@@ -57,7 +57,7 @@ export function mountDedicatedStaffBot(api,db,{
  const webhookUrl=new URL('/api/v1'+path,publicOrigin).href;
  const secret=createHmac('sha256',sharedSecret).update('maxfun-staff-webhook\n'+token).digest('hex');
  let username=null;
- const bot=makeBot(token),staff=mountTelegramStaff(bot,db,{publicOrigin,dedicated:true});
+ const bot=makeBot(token),staff=mountTelegramStaff(bot,db,{publicOrigin,dedicated:true,getStaffUsername:()=>username});
  const privateChat=ctx=>ctx.chat?.type==='private'&&ctx.chat.id===ctx.from?.id;
  bot.start(async ctx=>{
   if(!privateChat(ctx)||await staff.handleStaffStart(ctx))return;

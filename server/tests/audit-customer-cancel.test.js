@@ -4,6 +4,7 @@ import {readdir,readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {PGlite} from '@electric-sql/pglite';
 import {cancelCustomerOrder,sendStaffCancellation} from '../customer-cancel.js';
+import {privateStaffNoticeSender} from '../order-notification-worker.js';
 const directory=new URL('../../database/migrations/',import.meta.url);
 const apply=async(db,filename)=>db.exec(await readFile(new URL(filename,directory),'utf8'));
 
@@ -40,4 +41,44 @@ test('customer cancellation protects ownership, paid and accepted orders, and re
  assert.equal(sent.length,1);assert.equal(sent[0].to,'890032');
  assert.deepEqual(await counts(),before);
  assert.equal((await db.query("SELECT count(*)::int AS n FROM order_events WHERE order_id=$1 AND status='cancelled'",[cash])).rows[0].n,1);
+
+ const makeNotice=async()=>{
+  const id=await order();
+  await cancelCustomerOrder(db,{id,actor:'buyer'});
+  return id;
+ };
+ const attempts=[];
+ const customer={async callApi(method,msg,{signal}){
+  assert.equal(method,'sendMessage');assert.ok(signal instanceof AbortSignal);
+  attempts.push(['customer',msg]);
+ }};
+ let failure;
+ const dedicated={async callApi(method,msg,{signal}){
+  assert.equal(method,'sendMessage');assert.ok(signal instanceof AbortSignal);
+  attempts.push(['dedicated',msg]);
+  if(failure)throw failure;
+ }};
+ const sendRouted=privateStaffNoticeSender(()=>dedicated,customer);
+ const telegramError=code=>Object.assign(Error('synthetic Telegram rejection'),{response:{error_code:code,parameters:{retry_after:20}}});
+ const settle=()=>sendStaffCancellation(db,sendRouted);
+ let current=await makeNotice();
+ assert.equal(await settle(),true);
+ assert.deepEqual(attempts.splice(0).map(([bot,msg])=>[bot,msg.chat_id,msg.protect_content]),[['dedicated','890032',true]]);
+ current=await makeNotice();failure=telegramError(403);
+ assert.equal(await settle(),true);
+ assert.deepEqual(attempts.splice(0).map(([bot,msg])=>[bot,msg.chat_id,msg.protect_content]),[['dedicated','890032',true],['customer','890032',true]]);
+ current=await makeNotice();failure=telegramError(429);
+ assert.equal(await settle(),true);
+ assert.equal(await settle(),false);
+ assert.deepEqual(attempts.splice(0).map(([bot])=>bot),['dedicated']);
+ assert.deepEqual((await db.query('SELECT attempts,finished_at FROM staff_customer_cancellations WHERE order_id=$1',[current])).rows[0],{attempts:1,finished_at:null});
+ await db.query("UPDATE staff_customer_cancellations SET next_attempt_at=now()-interval '1 second' WHERE order_id=$1",[current]);
+ failure=null;
+ assert.equal(await settle(),true);
+ assert.deepEqual(attempts.splice(0).map(([bot])=>bot),['dedicated']);
+ current=await makeNotice();failure=new DOMException('synthetic timeout','TimeoutError');
+ assert.equal(await settle(),true);
+ assert.equal(await settle(),false);
+ assert.deepEqual(attempts.splice(0).map(([bot])=>bot),['dedicated']);
+ assert.equal((await db.query('SELECT attempts FROM staff_customer_cancellations WHERE order_id=$1 AND finished_at IS NOT NULL',[current])).rows[0].attempts,1);
 });

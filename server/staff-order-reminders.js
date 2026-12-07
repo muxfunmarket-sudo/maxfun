@@ -1,4 +1,4 @@
-import {classifyTelegramDelivery,sendPrivateTelegramNotice,startOrderNotificationWorker} from './order-notification-worker.js';
+import {classifyTelegramDelivery,privateStaffNoticeSender,startOrderNotificationWorker} from './order-notification-worker.js';
 
 async function expandStaffReminder(db){
  return db.transaction(async tx=>{
@@ -40,8 +40,8 @@ async function claimStaffDelivery(db){
  });
 }
 
-export async function deliverOneStaffReminder(db,telegram){
- if(!telegram)return false;
+export async function deliverOneStaffReminder(db,telegram,{customerTelegram}={}){
+ if(!telegram&&!customerTelegram)return false;
  const expanded=await expandStaffReminder(db);
  const job=await claimStaffDelivery(db);
  if(!job)return expanded;
@@ -49,14 +49,17 @@ export async function deliverOneStaffReminder(db,telegram){
  const ref='#'+job.order_id.slice(0,8);
  const text='MAXFUN '+ref+'\n'+job.stage+' daqiqa: buyurtma olinmagan.\n'+job.stage+' мин.: заказ не принят.\n'+job.stage+' min: order still unclaimed.';
  let outcome={state:'sent',delay:0};
- try{await sendPrivateTelegramNotice(telegram,job.telegram_id,text,[[{text:'MAXFUN Business',callback_data:'staff:orders'}]]);}
+ try{
+  const buttons=[[{text:'MAXFUN Business',callback_data:'staff:orders'}]];
+  await privateStaffNoticeSender(()=>telegram,customerTelegram)(job.telegram_id,text,buttons);
+ }
  catch(error){outcome=classifyTelegramDelivery(error,job.attempts);}
  await db.query(`UPDATE staff_order_reminder_deliveries SET state=$4,next_attempt_at=now()+$5::integer*interval '1 second',
    finished_at=CASE WHEN $4='pending' THEN NULL ELSE now() END
    WHERE order_id=$1 AND stage=$2 AND telegram_id=$3 AND state='attempted'`,[...job.key,outcome.state,outcome.delay]);
  return true;
 }
-export function startStaffOrderReminders(db,telegram){
+export function startStaffOrderReminders(db,telegram,options){
  const resolve=typeof telegram==='function'?telegram:()=>telegram;
- return startOrderNotificationWorker(()=>deliverOneStaffReminder(db,resolve()),'staff_order_reminders_worker_failed');
+ return startOrderNotificationWorker(()=>deliverOneStaffReminder(db,resolve(),options),'staff_order_reminders_worker_failed');
 }

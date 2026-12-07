@@ -11,6 +11,26 @@ export function classifyTelegramDelivery(error,attempts){
  return {state:'failed',delay:0};
 }
 
+// A send rejected explicitly before delivery may use the customer bot. A timeout
+// or other uncertain result must reach the caller's outbox policy, not both bots.
+export async function routePrivateStaffTelegram(dedicated,customer,send){
+ if(dedicated){
+  try{return await send(dedicated,true);}
+  catch(error){
+   const code=Number(error?.response?.error_code??error?.status);
+   if(!customer||customer===dedicated||![400,401,403,404].includes(code))throw error;
+  }
+ }
+ if(!customer)throw Error('staff_telegram_unavailable');
+ return send(customer,false);
+}
+
+export function privateStaffNoticeSender(getDedicated,customer){
+ return (to,text,buttons)=>routePrivateStaffTelegram(
+  getDedicated(),customer,telegram=>sendPrivateTelegramNotice(telegram,to,text,buttons)
+ );
+}
+
 export function sendPrivateTelegramNotice(telegram,to,text,buttons){
  const extra={protect_content:true,...(buttons?{reply_markup:{inline_keyboard:buttons}}:{})};
  if(typeof telegram.callApi==='function'){

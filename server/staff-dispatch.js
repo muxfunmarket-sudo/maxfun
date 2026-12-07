@@ -5,6 +5,7 @@ import {permit} from './staff.js';
 import {activeTelegramStaff,appointTelegramEmployee,revokeTelegramEmployee} from './staff-auth.js';
 import {sendStaffApk} from './staff-apk.js';
 import {retryableStaffAlert} from './staff-alert-outbox.js';
+import {routePrivateStaffTelegram} from './order-notification-worker.js';
 
 const digest=token=>createHash('sha256').update(token).digest('hex');
 const eligible=role=>['owner','employee'].includes(role);
@@ -100,8 +101,11 @@ async function linkEmployee(db,token,telegramId){
 const safeItem=name=>Array.from(String(name??'').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim()).slice(0,56).join('');
 const allowedGroup=chat=>['group','supergroup'].includes(chat?.type)&&!chat.username&&!chat.active_usernames?.length&&!chat.is_forum;
 const isPrivate=ctx=>ctx.chat?.type==='private'&&String(ctx.chat.id)===String(ctx.from?.id)&&telegramID.safeParse(String(ctx.from?.id)).success;
-const choose=(ctx,uz,ru)=>String(ctx.from?.language_code||'').startsWith('ru')?ru:uz;
-export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_URL,deliverApk=sendStaffApk,dedicated=false,getStaffTelegram}={}){
+const choose=(ctx,uz,ru,en=uz)=>{
+ const language=String(ctx.from?.language_code||'');
+ return language.startsWith('ru')?ru:language.startsWith('en')?en:uz;
+};
+export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_URL,deliverApk=sendStaffApk,dedicated=false,getStaffTelegram,getStaffUsername}={}){
  mountOwnerReport(bot,db);
  function appButton(ctx){
   let url;try{url=new URL('/business',publicOrigin);}catch{return null;}
@@ -135,7 +139,7 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
  }
  const unavailable=c=>choose(c,'Bu bo‘lim faqat faol MAXFUN xodimlari uchun.','Этот раздел доступен только действующим сотрудникам MAXFUN.');
  for(const [command,change,success] of [
-  ['staff_add',appointTelegramEmployee,['Xodimga ruxsat berildi. U botda /start bosishi kerak.','Сотрудник добавлен. Ему нужно нажать /start в этом боте.']],
+  ['staff_add',appointTelegramEmployee],
   ['staff_remove',revokeTelegramEmployee,['Xodim ruxsati bekor qilindi.','Доступ сотрудника отозван.']],
  ]){
   bot.command(command,async ctx=>{
@@ -146,6 +150,21 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
    if(args.length!==1||!telegramID.safeParse(args[0]).success)return ctx.reply('/'+command+' TELEGRAM_ID');
    try{
     await change(db,who.id,args[0],String(ctx.from.id));
+    if(command==='staff_add'){
+     const username=getStaffUsername?.();
+     if(!/^[A-Za-z0-9_]{5,32}$/.test(username??''))return ctx.reply(choose(ctx,
+      'Xodimga ruxsat berildi. Xodimlar boti hali tayyor emas; havola chiqqach, xodim o‘sha botda Start tugmasini bosishi kerak.',
+      'Сотрудник добавлен. Бот для сотрудников пока не готов; когда будет ссылка, сотруднику нужно нажать Start именно в нём.',
+      'Staff access granted. The staff bot is not ready yet; when its link is available, the employee should press Start there.'
+     ),{protect_content:true});
+     const url='https://t.me/'+username;
+     // The access reply stays private; its link can be copied without forwarding any ID.
+     return ctx.reply(choose(ctx,
+      'Xodimga ruxsat berildi. Xodimga '+url+' havolasini yuboring. U xodimlar botida Start tugmasini bossin.',
+      'Сотрудник добавлен. Отправьте ему ссылку '+url+'. Пусть нажмёт Start в боте для сотрудников.',
+      'Staff access granted. Share '+url+' with the employee so they can press Start in the staff bot.'
+     ),{protect_content:true,reply_markup:{inline_keyboard:[[{text:choose(ctx,'Xodimlar botini ochish','Открыть бот для сотрудников','Open staff bot'),url}]]}});
+    }
     return ctx.reply(choose(ctx,...success),{protect_content:true});
    }catch(err){
     if([400,403,404,409].includes(err?.status))return ctx.reply(choose(ctx,'Bu ID uchun amal bajarilmadi. Telegram ID va xodim holatini tekshiring.','Не удалось выполнить действие для этого ID. Проверьте ID и статус сотрудника.'));
@@ -262,19 +281,9 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
  }
  async function sendPrivateStaffAlert(to,text,id,ledger){
   const options=(label,data)=>({protect_content:true,reply_markup:{inline_keyboard:[[{text:label,callback_data:data}]]}});
-  const dedicatedTransport=getStaffTelegram?.();
-  if(dedicatedTransport){
-   try{
-    await sendStaffAlert(to,text,options('Buyurtmani olish',claimPrefix+id),ledger,dedicatedTransport);
-    return;
-   }catch(error){
-    // Telegram rejected this send: they may have started only the customer bot.
-    // A timeout or rate limit is retried by the ledger, not routed twice immediately.
-    const code=Number(error?.response?.error_code??error?.status);
-    if(![400,401,403,404].includes(code))throw error;
-   }
-  }
-  await sendStaffAlert(to,text,options('Buyurtmalar', 'staff:orders'),ledger);
+  return routePrivateStaffTelegram(getStaffTelegram?.(),bot.telegram,(transport,dedicated)=>sendStaffAlert(
+   to,text,dedicated?options('Buyurtmani olish',claimPrefix+id):options('Buyurtmalar','staff:orders'),ledger,transport
+  ));
  }
  async function notifyNewOrder(id,ledger){
   if(!z.uuid().safeParse(id).success)return false;
