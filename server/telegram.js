@@ -1,5 +1,6 @@
 import {startCancellationNotices} from './customer-cancel.js';
 import {privateStaffNoticeSender} from './order-notification-worker.js';
+import {startCommerceActionNotices} from './commerce-action-notices.js';
 import {startCustomerOrderNotices} from './customer-order-notices.js';
 import {startStaffOrderReminders} from './staff-order-reminders.js';
 import {makeCustomerWelcome} from './telegram-entry.js';
@@ -68,7 +69,7 @@ export function mountTelegram(api,db,session,{
  const marketing=mountTelegramMarketing(bot,db,{loadOffers:listPublicOffers,publicOrigin:url,enabled:marketingEnabled});
  const delivery=mountTelegramDelivery(bot,db);
  const staff=mountTelegramStaff(bot,db,{getStaffTelegram:()=>staffBotUsername.getTelegram?.(),getStaffUsername:staffBotUsername});
- let alertWorker,reminders,customerNotices,cancelNotices;
+ let alertWorker,reminders,customerNotices,cancelNotices,commerceNotices;
  const wakeAlerts=()=>alertWorker?.wake();
  const stopLiveSweep=mountTelegramDeliveryLive(bot,db);
  mountTelegramShop(bot,db,{onOrder:wakeAlerts,publicOrigin:url});
@@ -160,10 +161,11 @@ export function mountTelegram(api,db,session,{
    reminders=startStaffOrderReminders(db,()=>staffBotUsername.getTelegram?.(),{customerTelegram:bot.telegram});
    customerNotices=startCustomerOrderNotices(db,bot.telegram,{publicOrigin:url});
    cancelNotices=startCancellationNotices(db,privateStaffNoticeSender(()=>staffBotUsername.getTelegram?.(),bot.telegram));
+   commerceNotices=startCommerceActionNotices(db,{customerTelegram:bot.telegram,getStaffTelegram:()=>staffBotUsername.getTelegram?.(),publicOrigin:url});
    marketing.start();
   }
  });
  return {...delivery,notifyNewOrder:wakeAlerts,getBotUsername:()=>registeredBot,async stopAlerts(){
-  startup.stop();staffBotUsername.stop?.();clearInterval(groupTimer);stopLiveSweep();stopWebhookSweep();marketing.stop();await Promise.all([alertWorker?.stop(),reminders?.stop(),customerNotices?.stop(),cancelNotices?.stop()]);
+  startup.stop();staffBotUsername.stop?.();clearInterval(groupTimer);stopLiveSweep();stopWebhookSweep();marketing.stop();await Promise.all([alertWorker?.stop(),reminders?.stop(),customerNotices?.stop(),cancelNotices?.stop(),commerceNotices?.stop()]);
  }};
 }

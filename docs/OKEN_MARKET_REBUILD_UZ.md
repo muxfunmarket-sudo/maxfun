@@ -28,6 +28,8 @@ Referenslar: [Max Way](https://maxway.uz/en) manzil/yetkazish va savat; [Korzink
 - Ega xodimni `/staff_add ID` bilan tayinlaydi va buyruq javobidagi xodim boti havolasini ulashadi. Xodim Start bosib «Yangi va faol buyurtmalar»ni ochadi. Bo‘sh ro‘yxat kirish ishlayotganini bildiradi, bildirishnoma yetib borishini emas.
 - Yangi buyurtma xabari, 5 va 10 daqiqalik eslatma va bekor qilish xabari shaxsiy chatda avval xodim botiga yo‘naltiriladi. Telegram yuborishni aniq rad etsa, mijoz boti zaxira yo‘l bo‘ladi. Telegram kutishni so‘rasa yoki yuborish natijasi noaniq bo‘lsa, darhol ikkinchi botdan yuborilmaydi. Guruh alohida qoladi.
 
+Xaridorga o‘rinbosar taklifi va CLICK to‘lovi uchun summa tasdiqlanganda shaxsiy Telegram xabari boradi. Chek yuborilsa, tizim faqat shu paytda to‘lov tekshirishga vakolatli va botga bog‘langan faol xodimlarga (yoki egaga) Biznes paneli havolasini yuboradi. Telegram xabarida chek rasmi, telefon, manzil, summa yoki rekvizit bo‘lmaydi. Xabar kechiksa, bekor qilingan buyurtma, hal qilingan taklif, yuborilgan yoki qayta yuborilgan eski chek bo‘yicha eskirgan xabar bostiriladi. Telegram xabar kelmasa ham «Buyurtmalarim» va «CLICK cheklari» ishlaydi. 041 migratsiyasi bor buyurtma, to‘lov va katalog yozuvlarini o‘zgartirmaydi, eski xabarlarni qayta navbatga olmaydi.
+
 ## Pilot va keyingi ish
 
 - P0: GitHub CI o‘tgach, server-only xabar tuzatishini xususiyatlar relizidan alohida qo‘llang. Xodim Main yoki dedicated botdan aynan qaysi xabar qolganini tekshirsin. Guruh ruxsati alohida. Tizim panelidagi oldingi buyurtmalarni ko‘rish mumkin.

@@ -4,7 +4,7 @@ import {mountTelegram} from '../telegram.js';
 
 function harness(){
  const routes=new Map(),calls=[];
- let sweeps=0,marketingSweeps=0;
+ let sweeps=0,marketingSweeps=0,commerceSweeps=0;
  const api={get:(p,h)=>routes.set(p,h),post:(p,h)=>routes.set(p,h)};
  const url='https://maxfun.example.test';
  const endpoints=new Map();
@@ -21,7 +21,7 @@ function harness(){
   return bot;
  }
  const db={
-  async transaction(work){return work({async query(sql){if(sql.includes('FROM staff_order_alerts'))sweeps++;return {rows:[]}}});},
+  async transaction(work){return work({async query(sql){if(sql.includes('FROM staff_order_alerts'))sweeps++;if(sql.includes('FROM commerce_action_notices'))commerceSweeps++;return {rows:[]}}});},
   async query(sql){
    if(sql.includes('FROM telegram_offer_deliveries'))marketingSweeps++;
    return {rows:[]};
@@ -31,7 +31,7 @@ function harness(){
  const boot=(register,marketingEnabled=false)=>mountTelegram(api,db,()=>{},{
   token:'test-customer',staffToken:'test-staff',secret:'test-only-secret',url,register,marketingEnabled,makeBot,makeStaffBot:makeBot
  });
- return {calls,status,boot,endpoints,sweeps:()=>sweeps,marketingSweeps:()=>marketingSweeps};
+ return {calls,status,boot,endpoints,sweeps:()=>sweeps,marketingSweeps:()=>marketingSweeps,commerceSweeps:()=>commerceSweeps};
 }
 const flush=()=>new Promise(resolve=>setImmediate(()=>setImmediate(resolve)));
 
@@ -47,6 +47,7 @@ test('A3: bot identity and alert worker start with manual webhook management and
   assert.equal(h.status().staff_webhook_registered,false);
   assert.equal(h.sweeps(),1);
   assert.equal(h.marketingSweeps(),1);
+  assert.equal(h.commerceSweeps(),1);
   assert.deepEqual(h.calls.filter(call=>call[1]==='setWebhook'),[]);
  }finally{await telegram.stopAlerts?.();}
 });
