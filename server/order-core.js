@@ -4,7 +4,7 @@ import {z} from 'zod';
 import {deliveryQuote,saveDelivery,shippingSchema} from './delivery.js';
 import {clickEnabled} from './payments.js';
 
-const MAX_CLICK_AMOUNT=2_147_483_647; // payments.amount is PostgreSQL integer
+import {MAX_CLICK_AMOUNT} from './payment-limits.js';
 function fail(status,code){throw Object.assign(Error(code),{status,code})}
 const line=z.object({id:z.uuid(),quantity:z.number().int().min(1).max(999)}).strict();
 export const cartSchema=z.array(line).min(1).max(100).refine(xs=>new Set(xs.map(x=>x.id.toLowerCase())).size===xs.length);

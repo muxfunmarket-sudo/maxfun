@@ -24,7 +24,7 @@ Referenslar: [Max Way](https://maxway.uz/en) manzil/yetkazish va savat; [Korzink
 
 ## Telegram chatida to‘lov va xodim bildirishnomalari
 
-- Xaridor chatda buyurtma yakunida naqd yoki CLICKni tanlaydi. CLICK faqat do‘konda sozlangan bo‘lsa chiqadi. CLICK tanlanganda savat yo‘qolmaydi: buyurtma chatda yaratiladi, xaridor «Buyurtmalarim» Mini App’ida o‘sha buyurtmani ko‘radi. Rekvizit va yakuniy summa faqat xodim mahsulotni tekshirgach chiqadi. Chek yuklanishi to‘lov tasdiqlangani degani emas.
+- Xaridor chatda buyurtma yakunida naqd yoki CLICKni tanlaydi. CLICK faqat do‘konda sozlangan bo‘lsa chiqadi. CLICK tanlanganda savat yo‘qolmaydi: buyurtma chatda yaratiladi, xaridor «Buyurtmalarim» Mini App’ida o‘sha buyurtmani ko‘radi. Rekvizit va yakuniy summa faqat xodim mahsulotni tekshirgach chiqadi. Chek yuklanishi to‘lov tasdiqlangani degani emas. Agar mahsulot topilmasa, xodim o‘rinbosar taklif qiladi. Xaridor eski va yangi summani ko‘rib rozi bo‘lsagina jami o‘zgaradi. Xaridor javobi kelguncha rekvizit ochilmaydi; rekvizit ochilgach buyurtma summasi shu jarayon orqali o‘zgartirilmaydi.
 - Ega xodimni `/staff_add ID` bilan tayinlaydi va buyruq javobidagi xodim boti havolasini ulashadi. Xodim Start bosib «Yangi va faol buyurtmalar»ni ochadi. Bo‘sh ro‘yxat kirish ishlayotganini bildiradi, bildirishnoma yetib borishini emas.
 - Yangi buyurtma xabari, 5 va 10 daqiqalik eslatma va bekor qilish xabari shaxsiy chatda avval xodim botiga yo‘naltiriladi. Telegram yuborishni aniq rad etsa, mijoz boti zaxira yo‘l bo‘ladi. Telegram kutishni so‘rasa yoki yuborish natijasi noaniq bo‘lsa, darhol ikkinchi botdan yuborilmaydi. Guruh alohida qoladi.
 

@@ -2,10 +2,10 @@ import React,{useEffect,useRef,useState} from 'react';
 import {request} from './native';
 import {useRetryKey,useStaffAction} from './StaffActions';
 const t=(a:string,b:string,c=a)=>localStorage.lang==='en'?c:localStorage.lang==='ru'?b:a;
-const sum=(n:number)=>new Intl.NumberFormat(localStorage.lang==='ru'?'ru-RU':'uz-UZ').format(n)+' '+t('so‘m','сум');
+const sum=(n:number)=>new Intl.NumberFormat(localStorage.lang==='en'?'en-US':'ru-RU').format(n)+' '+t('so‘m','сум','UZS');
 const paymentLabels=():Record<string,string>=>({awaiting_stock:t('Tovarlar tekshirilmoqda','Проверяется наличие',"Checking availability"),awaiting_receipt:t('Chek kutilmoqda','Ожидается чек',"Awaiting payment receipt"),review:t('To‘lov tekshirilmoqda','Проверяется платёж',"Checking payment"),rejected:t('Chek rad etildi','Чек отклонён',"Receipt rejected"),verified:t('To‘lov tasdiqlandi','Оплата подтверждена','Payment verified')});
 type Runner=(fn:()=>Promise<void>)=>void;
-type PayOrder={id:string,total:number,payment_status?:string,instructions?:string,rejection?:string,status:string};
+type PayOrder={id:string,total:number,payment_status?:string,instructions?:string,rejection?:string,status:string,proposal?:{status:string}|null};
 const receiptLimit=1048576;
 export function OrderPayment({order:o,staff,run,refresh}:{order:PayOrder,staff:boolean,run:Runner,refresh:()=>Promise<void>}){
  const [file,F]=useState<File>(),[fileError,E]=useState('');
@@ -15,8 +15,8 @@ export function OrderPayment({order:o,staff,run,refresh}:{order:PayOrder,staff:b
  const send=async(action:string,data:object)=>{await request('orders/'+o.id+'/payment/'+action,{...data,key:retry.key(action,data)});await refresh();retry.complete()};
  return <section className="payment-workflow" aria-busy={!!pending}>
  <p className="payment-state" role="status" data-state={o.payment_status}>{'CLICK · '+paymentLabels()[o.payment_status]}</p>{o.status!=='cancelled'&&<>
- {staff&&o.payment_status==='awaiting_stock'&&<button type="button" disabled={!!pending} onClick={()=>perform('confirm',async()=>{if(confirm(t('Mahsulotlar va yakuniy summani tekshirdingizmi?','Наличие и итоговая сумма проверены?')))await send('confirm-stock',{amount:Number(o.total),confirmed:true})})}>{pending?t('Tasdiqlanmoqda…','Подтверждаем…'):t('Tovarlar va summani tasdiqlash','Подтвердить наличие и сумму')}</button>}
- {!staff&&o.instructions&&<div className="payment-workspace"><p>{o.instructions}</p>{o.rejection&&<p className="payment-warning">{o.rejection}</p>}
+ {staff&&o.payment_status==='awaiting_stock'&&o.proposal?.status!=='pending'&&<button type="button" disabled={!!pending} onClick={()=>perform('confirm',async()=>{if(confirm(t('Mahsulotlar va yakuniy summani tekshirdingizmi?','Наличие и итоговая сумма проверены?','Did you check availability and the final total?')))await send('confirm-stock',{amount:Number(o.total),confirmed:true})})}>{pending?t('Tasdiqlanmoqda…','Подтверждаем…','Confirming…'):t('Tovarlar va summani tasdiqlash','Подтвердить наличие и сумму','Confirm availability and total')}</button>}
+ {!staff&&o.instructions&&<div className="payment-workspace"><p>{t('To‘lanadigan summa','Сумма к оплате','Amount to pay')}: <strong>{sum(Number(o.total))}</strong></p><p>{o.instructions}</p>{o.rejection&&<p className="payment-warning">{o.rejection}</p>}
  <label>{t('To‘lov cheki','Чек оплаты',"Payment receipt")}<input ref={input} type="file" disabled={!!pending} accept="image/png,image/jpeg,image/webp" onChange={e=>{
  const chosen=e.target.files?.[0];
  if(chosen&&chosen.size>receiptLimit){F(undefined);E(t('Chek hajmi 1 MB dan oshmasin.','Чек должен быть меньше 1 МБ.',"The receipt must be under 1 MB."));e.target.value='';return;}

@@ -2,14 +2,18 @@ import {randomUUID,createHash} from 'node:crypto';
 import {z} from 'zod';
 import {guardOrderStaff} from './staff-dispatch.js';
 import {permit} from './staff.js';
+import {hasPendingSubstitution} from './substitutions.js';
 import {configured,normalizeReceipt,saveReceipt,readReceipt} from './receipts.js';
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const fail=(status,code)=>{throw Object.assign(Error(code),{status,code})};
 export const clickEnabled=()=>Boolean(configured&&process.env.CLICK_INSTRUCTIONS?.trim());
 const owner=(req,p)=>!req.session.staff&&(p.customer===req.actor||(req.session.telegram_id!=null&&String(req.session.telegram_id)===String(p.telegram_id)));
 async function payment(tx,id){
- const result=await tx.query(`SELECT p.*,o.customer,o.status AS order_status,s.telegram_id FROM orders o JOIN payments p ON p.order_id=o.id JOIN sessions s ON s.digest=o.customer WHERE o.id=$1 FOR UPDATE OF o,p`,[id]);
- return result.rows[0];
+ const order=(await tx.query(`SELECT o.customer,o.status AS order_status,o.total AS order_total,s.telegram_id
+  FROM orders o JOIN sessions s ON s.digest=o.customer WHERE o.id=$1 FOR UPDATE OF o`,[id])).rows[0];
+ if(!order)return;
+ const row=(await tx.query('SELECT * FROM payments WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
+ if(row)return {...order,...row};
 }
 export function mountPayments(api,db){
  api.get('/payment-options',(req,res)=>{
@@ -46,7 +50,8 @@ export function mountPayments(api,db){
  if(action==='confirm-stock'){
  if(!clickEnabled())fail(503,'click_unavailable');
  const data=z.object({key:z.uuid(),amount:z.number().int(),confirmed:z.literal(true)}).strict().parse(req.body);
- if(p.status!=='awaiting_stock'||p.order_status!=='new'||Number(p.amount)!==data.amount)fail(409,'stock_or_total');
+ if(p.status!=='awaiting_stock'||p.order_status!=='new'||BigInt(p.amount)!==BigInt(p.order_total)||Number(p.amount)!==data.amount)fail(409,'stock_or_total');
+ if(await hasPendingSubstitution(tx,id))fail(409,'substitution_pending');
  await guardOrderStaff(tx,id,req,'accepted');
  status='awaiting_receipt';
  await tx.query("UPDATE orders SET status='accepted' WHERE id=$1",[id]);
