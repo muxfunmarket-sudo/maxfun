@@ -17,6 +17,7 @@ import {NativeLink,OptionalPermissions} from './NativeLink';
 import {telegramLocationReady} from './location';
 import {App as NativeApp} from '@capacitor/app';
 import {CatalogImport} from './Import';
+import {AppendVariant} from './AppendVariant';
 import {QuickProduct} from './QuickProduct';
 import {UpdateNotice} from './UpdateNotice';
 import {Substitution,type Proposal,type OrderedLine} from './Substitution';
@@ -214,7 +215,7 @@ function App(){
  {logged&&<button className="staff-signout" onClick={()=>run(async()=>{try{await api('logout',{})}finally{if(native)await clearNativeSession();L('');SCG(false);H([]);QPay([])}})}>{t('Chiqish','Выйти')}</button>}</div>
  {!logged?<StaffLogin t={t} busy={busy} checking={staffLoading} isNative={native} bot={botName} run={run} nativeLink={<NativeLink staff ru={ru} onLinked={()=>void run(finishStaffAndroid)}/>} onLogin={async(username,password)=>{const result=await api('staff/login',{username,password});await enableStaff(result.role,result.can_verify_payments)}}/>:
  <StaffTabs t={t} tab={staffTab} update={v=>{tap();ST(v);if(v==='orders')void run(history)}} manage={canManage} orders={canWork} create={canCreate} count={activeOrders.filter(o=>o.status==='new').length}/>}</>:<CustomerNav locale={locale} screen={screen} count={count} select={go}/> }
- {staff&&logged&&staffTab==='create'&&canCreate&&<QuickProduct ru={ru} category={newCategory} categoryControl={<label>{t('Toifa','Категория')}<CategorySelect ru={ru} label={t('Toifa','Категория')} value={newCategory} onChange={NC}/></label>}/>}
+ {staff&&logged&&staffTab==='create'&&canCreate&&<><AppendVariant locale={locale}/><QuickProduct ru={ru} category={newCategory} categoryControl={<label>{t('Toifa','Категория')}<CategorySelect ru={ru} label={t('Toifa','Категория')} value={newCategory} onChange={NC}/></label>}/></>}
  {staff&&logged&&staffTab==='manage'&&canManage&&<section className="staff-management"><h2>{t('Do‘kon boshqaruvi','Управление магазином')}</h2>
  {['owner','catalog'].includes(logged)&&<><ManageCatalog ru={ru}/><CatalogImport ru={ru}/></>}
  {logged==='owner'&&<><CatalogOffersEditor ru={ru}/><Employees run={run}/><StaffLink ru={ru} owner/><DeliveryBusiness ru={ru} locale={locale}/><DriverCashLedger locale={locale}/></>}</section>}

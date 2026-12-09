@@ -147,7 +147,64 @@ export async function createCatalogProduct(db,product){
  }
 }
 
+async function appendCatalogVariant(db,id,option){
+ let photo;
+ try{if(option.image)photo=await compressProductPhoto(option.image)}
+ catch{return {code:400,error:'invalid_photo'}}
+ try{
+  return await db.transaction(async tx=>{
+   // Serialize with manual creation and family edits; the unique indexes are the final guard.
+   await tx.query('SELECT pg_advisory_xact_lock(610045)');
+   const group=(await tx.query(
+    'SELECT name_uz,name_ru FROM product_groups WHERE id=$1',[id])).rows[0];
+   if(!group)return {code:404,error:'unknown_group'};
+   const rows=(await tx.query(`SELECT category,sample,variant_position,
+    catalog_option_key(variant_label)=catalog_option_key($2) AS duplicate
+    FROM products WHERE group_id=$1 AND archived_at IS NULL ORDER BY variant_position`,[id,option.label])).rows;
+   const anchor=rows.find(row=>!row.sample);
+   if(!anchor)return {code:404,error:'unknown_group'};
+   if(rows.some(row=>row.duplicate))return {code:409,error:'duplicate_variant'};
+   const positions=new Set(rows.map(row=>row.variant_position));
+   const after=rows.at(-1).variant_position+1;
+   const position=after<8?after:[0,1,2,3,4,5,6,7].find(i=>!positions.has(i));
+   if(position===undefined)return {code:409,error:'variant_limit'};
+   const itemId=randomUUID();
+   const product=(await tx.query(`INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available,barcode,group_id,variant_label,variant_position)
+    VALUES ($1,$2,$3,$4,$5,0,$6,true,$7,$8,$9,$10) RETURNING id,sku,price,category,available,barcode,variant_label AS label`,
+    [itemId,'MF-'+itemId,group.name_uz+' · '+option.label,group.name_ru+' · '+option.label,option.price,anchor.category,option.barcode??null,id,option.label,position])).rows[0];
+   if(photo)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2)',[itemId,photo]);
+   return {code:201,product};
+  });
+ }catch(error){
+  if(error.code==='23505'&&error.constraint==='products_active_barcode')return {code:409,error:'duplicate_barcode'};
+  if(error.code==='23505'&&error.constraint==='products_group_option_name')return {code:409,error:'duplicate_variant'};
+  throw error;
+ }
+}
+
 export function mountCatalog(api,db){
+ api.get('/staff/catalog/groups',async(req,res)=>{
+  const q=z.string().trim().min(2).max(100).parse(req.query.q);
+  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
+  const pattern='%'+q.replace(/[\\%_]/g,m=>'\\'+m)+'%';
+  const {rows}=await db.query(`SELECT g.id,g.name_uz,g.name_ru,opts.labels,
+   g.shared_jpeg_base64 IS NOT NULL AS has_shared_photo
+   FROM product_groups g
+   JOIN LATERAL (
+    SELECT array_agg(p.variant_label ORDER BY p.variant_position) AS labels,
+     bool_or(NOT p.sample) AS eligible,bool_or(p.barcode=$3 OR p.sku=$2 OR p.name_uz ILIKE $1 OR p.name_ru ILIKE $1) AS matched
+    FROM products p WHERE p.group_id=g.id AND p.archived_at IS NULL
+   ) opts ON opts.eligible
+   WHERE g.name_uz ILIKE $1 OR g.name_ru ILIKE $1 OR opts.matched
+   ORDER BY (catalog_name_key(g.name_uz)=catalog_name_key($2) OR catalog_name_key(g.name_ru)=catalog_name_key($2)) DESC,g.name_uz,g.id LIMIT 12 OFFSET $4`,
+   [pattern,q,q.normalize('NFKC').toUpperCase(),offset]);
+  res.json(rows);
+ });
+ api.post('/staff/catalog/groups/:id/variants',async(req,res)=>{
+  const id=z.uuid().parse(req.params.id);
+  const result=await appendCatalogVariant(db,id,optionSchema.parse(req.body));
+  res.status(result.code).json(result.product??{error:result.error});
+ });
  api.get('/staff/catalog/products',async(req,res)=>{
  const q=z.string().max(100).parse(req.query.q||'');
  const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
@@ -177,7 +234,8 @@ export function mountCatalog(api,db){
  if(before.group_id&&before.category!==v.category)await tx.query('UPDATE products SET category=$2 WHERE group_id=$1 AND archived_at IS NULL',[before.group_id,v.category]);
  if(jpeg){
  const shared=before.group_id&&(await tx.query(`UPDATE product_groups SET shared_jpeg_base64=$2
-  WHERE id=$1 AND shared_jpeg_base64 IS NOT NULL RETURNING id`,[before.group_id,jpeg])).rows.length;
+  WHERE id=$1 AND shared_jpeg_base64 IS NOT NULL
+  AND NOT EXISTS(SELECT 1 FROM product_photos WHERE product_id=$3) RETURNING id`,[before.group_id,jpeg,id])).rows.length;
  if(!shared)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2) ON CONFLICT(product_id) DO UPDATE SET jpeg_base64=EXCLUDED.jpeg_base64',[id,jpeg]);
  }
  return {code:200,product:{id,price:v.price,available:v.available,category:v.category,sample}};

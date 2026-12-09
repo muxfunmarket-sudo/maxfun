@@ -92,7 +92,7 @@ api.get('/products',async(req,res)=>{
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
 api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});
 api.post('/logout',async(req,res)=>{await db.query('UPDATE sessions SET expires=now() WHERE digest=$1',[req.actor]);res.clearCookie('maxfun',{path:'/'});res.json({ok:true})});
-api.use('/staff/catalog',(req,res,next)=>{permit(req,req.method==='POST'&&req.path==='/products'?'catalog.create':'catalog');next()});
+api.use('/staff/catalog',(req,res,next)=>{permit(req,(req.method==='POST'&&/^\/(products|groups\/[a-f0-9-]+\/variants)\/?$/i.test(req.path)||req.method==='GET'&&/^\/groups\/?$/i.test(req.path))?'catalog.create':'catalog');next()});
 api.use('/staff/orders',(req,res,next)=>{permit(req,'orders');next()});
 mountEmployees(api,db);
 mountPayments(api,db);

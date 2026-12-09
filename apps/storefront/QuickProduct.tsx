@@ -34,7 +34,7 @@ export function QuickProduct({ru,category='other',categoryControl}:{ru:boolean,c
    N('');P('');C('');I('');V(false);X(false);SK('');W([newVariant(),newVariant()]);if(fileInput.current)fileInput.current.value='';if(cameraInput.current)cameraInput.current.value='';
   }catch(e){E(e instanceof Error&&e.message==='invalid_photo'?t('Rasmni qabul qilmadi. Boshqa rasm tanla.','Фото не принято. Выберите другое.'):
     e instanceof Error&&e.message==='duplicate_barcode'?t('Bu kod faol mahsulotda yoki boshqa variantda band.','Этот код занят активным товаром или вариантом.'):
-    e instanceof Error&&e.message==='duplicate_name'?t('Bu nomdagi mahsulot katalogda bor. Shu nom bilan yana mahsulot ochmang.','Товар с таким названием уже есть. Не создавайте дубликат.'):
+    e instanceof Error&&e.message==='duplicate_name'?t('Bu nomdagi mahsulot katalogda bor. Yangi hajm uchun yuqoridagi «Mavjud mahsulotga variant qo‘shish» bo‘limidan foydalaning.','Товар с таким названием уже есть. Для нового размера используйте раздел «Добавить вариант к товару» выше.'):
     e instanceof Error&&e.message==='duplicate_variant'?t('Variantlar nomi bir xil. Har biriga alohida hajm yoki tur yozing.','Названия вариантов совпадают. Укажите для каждого свой объём или вид.'):t('Saqlanmadi. Nom, narx va internetni tekshir.','Не удалось сохранить. Проверьте название, цену и интернет.'))}
   finally{saving.current=false;B(false)}
  }

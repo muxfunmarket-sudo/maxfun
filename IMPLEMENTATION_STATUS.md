@@ -21,3 +21,8 @@ Automated QA uses synthetic data and does not create live customer orders, trans
 - Owner-created, date-bounded SKU discounts are applied by server catalog and order calculations. Curated collections expose real active products with individual prices. Telegram promotion broadcasts use owner preview/confirmation and explicit recipient consent.
 - New taxi checkouts record zero store delivery fee and tell the customer to pay the driver separately. Historic charges are unchanged. Goods paid through manual CLICK may be dispatched only after independent receipt/payment verification. This does not add customer credit or private accounts receivable.
 - See [customer and owner guide](docs/MAXFUN_NEXT_UZ.md) for current scope and launch gates.
+
+## Existing product variants (PR #6 draft)
+- Authorized product-creation staff can append one option to a saved product family by name or existing code. The variant inherits the category and optionally the shared photo, with independent price, barcode and photo.
+- No migration or rewrite of existing products or order items. Duplicate normalized sizes and active barcodes are refused, including concurrent repeated submissions. Maximum eight current options per family.
+- Separate photo and scanner controls are available in Uzbek, Russian and English. The mobile check uses isolated synthetic sessions and a file fixture for the camera input, not Android camera hardware. No production or live bot changes.

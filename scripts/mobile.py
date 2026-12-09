@@ -118,7 +118,7 @@ with sync_playwright() as pw:
     customer.get_by_text("CLICK · To‘lov tasdiqlandi").wait_for()
     print("PASS mobile CLICK buyer-approved replacement at 320 px, updated amount, stock approval, cookie-only in-page receipt preview, rejection, replacement, manual verification and customer status")
     operator.get_by_role("button",name="Mahsulot qo‘shish",exact=True).click()
-    operator.get_by_label("Mahsulot nomi").fill("QA telefon mahsuloti")
+    operator.get_by_label("Mahsulot nomi",exact=True).fill("QA telefon mahsuloti")
     operator.get_by_label("Narxi (so‘m)").fill("9200")
     operator.get_by_label("Toifa",exact=True).select_option("bakery")
     operator.get_by_label("Rasm", exact=True).set_input_files({"name":"qa-product.png","mimeType":"image/png","buffer":receipt(b"abc")})
@@ -231,7 +231,7 @@ with sync_playwright() as pw:
     assert employee.get_by_role("button",name="Boshqaruv",exact=True).count()==0
     assert employee.get_by_text("QA DELIVERY",exact=False).first.is_visible()
     employee.get_by_role("button",name="Mahsulot qo‘shish",exact=True).click()
-    employee.get_by_label("Mahsulot nomi").fill("QA xodim sharbati")
+    employee.get_by_label("Mahsulot nomi",exact=True).fill("QA xodim sharbati")
     employee.get_by_label("Narxi (so‘m)").fill("6000")
     employee.get_by_label("Toifa",exact=True).select_option("juices")
     employee.get_by_text("Rasmga olish",exact=True).wait_for()
@@ -239,11 +239,11 @@ with sync_playwright() as pw:
     employee.get_by_role("button",name="Mahsulotni saqlash").click()
     employee.get_by_role("status").get_by_text("Mahsulot katalogga qo‘shildi.",exact=False).wait_for()
     assert employee.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    employee.get_by_label("Mahsulot nomi").fill("Coca-Cola QA")
+    employee.get_by_label("Mahsulot nomi",exact=True).fill("Coca-Cola QA")
     employee.get_by_label("Toifa",exact=True).select_option("soft-drinks")
     employee.get_by_label("Mahsulotning bir necha xili bormi?").check()
     employee.get_by_label("Har bir variantga alohida rasm qo‘yaman").check()
-    for i,(size,price,pixel) in enumerate([("0.5 L","5000",b"abc"),("1 L","8000",b"xyz"),("1.5 L","11000",b"a12"),("2 L","13000",b"c34")]):
+    for i,(size,price,pixel) in enumerate([("0.5 L","5000",b"abc"),("1 L","8000",b"xyz"),("2 L","13000",b"c34")]):
         if i>=2: employee.get_by_role("button",name="Yana variant qo‘shish").click()
         employee.get_by_label("Variant nomi yoki hajmi").nth(i).fill(size)
         employee.get_by_label("Variant narxi (so‘m)").nth(i).fill(price)
@@ -251,6 +251,43 @@ with sync_playwright() as pw:
         employee.get_by_role("img",name="Variant rasmi").nth(i).wait_for()
     employee.get_by_role("button",name="Mahsulotni saqlash").click()
     employee.get_by_role("status").get_by_text("Mahsulot katalogga qo‘shildi.",exact=False).wait_for()
+    # A second ordinary employee (no Manage access) adds a new size after the group is saved.
+    second=operator.request.post(url+"/api/v1/staff/employees",data={"telegram_id":"770000002","confirm":True})
+    assert second.status==201
+    payload["user"]=json.dumps({"id":770000002},separators=(',',':'))
+    shift_data=urlencode({**payload,"hash":hmac.new(key,"\n".join(k+"="+payload[k] for k in sorted(payload)).encode(),"sha256").hexdigest()})
+    shift=browser.new_page(viewport={"width":320,"height":800},color_scheme="dark")
+    shift.goto(url+"/business#"+urlencode({"tgWebAppData":shift_data}))
+    shift.get_by_role("button",name="Mahsulot qo‘shish",exact=True).click()
+    assert shift.get_by_role("button",name="Boshqaruv",exact=True).count()==0
+    assert shift.locator("main").get_attribute("data-resolved-theme")=="dark"
+    shift.get_by_text("Mavjud mahsulotga variant qo‘shish",exact=True).click()
+    shift.get_by_label("Variantli mahsulot nomi yoki kodi").fill("Coca-Cola QA")
+    shift.get_by_role("button",name="Coca-Cola QA",exact=False).click()
+    shift.get_by_text("Mavjud variantlar: 0.5 L · 1 L · 2 L",exact=True).wait_for()
+    editor=shift.locator(".append-variant")
+    editor.get_by_label("Variant nomi yoki hajmi").fill("1.5 L")
+    editor.get_by_label("Variant narxi (so‘m)").fill("11000")
+    editor.get_by_role("button",name="Variant kodini skanerlash").click()
+    editor.get_by_role("button",name="QR yoki shtrix-kodni skanerlash").wait_for()
+    editor.get_by_label("Variant kodi (ixtiyoriy)").fill("QA-COLA-15")
+    editor.get_by_label("Yangi variantga alohida rasm qo‘yish").check()
+    camera=editor.get_by_label("Variant kamera rasmi")
+    assert camera.get_attribute("capture")=="environment"
+    camera.set_input_files({"name":"qa-variant.png","mimeType":"image/png","buffer":receipt(b"a12")})
+    editor.get_by_role("img",name="Variant rasmi").wait_for()
+    save=editor.get_by_role("button",name="Variantni saqlash")
+    assert save.bounding_box()["height"]>=44
+    assert shift.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    save.click()
+    editor.get_by_text("Variant qo‘shildi: 1.5 L",exact=True).wait_for()
+    editor.get_by_label("Variant nomi yoki hajmi").fill("1,5 L")
+    editor.get_by_label("Variant narxi (so‘m)").fill("999")
+    save.click()
+    editor.get_by_text("Bu hajm yoki tur allaqachon bor.",exact=True).wait_for()
+    assert shift.request.get(url+"/api/v1/staff/catalog/products").status==403
+    assert customer.request.get(url+"/api/v1/staff/catalog/groups?q=Coca-Cola").status==403
+    print("PASS second employee appended a size at 320 px in dark mode using a camera-input fixture; duplicate rejected")
     buyer=browser.new_page(viewport={"width":360,"height":800})
     buyer.goto(url)
     buyer.get_by_placeholder("Mahsulot qidirish...").fill("Coca-Cola QA")

@@ -58,3 +58,14 @@
 @media(min-width:520px){.studio-fields,.variant-fields,.payment-verify-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .business-shell :is(.product-studio,.payment-review,.staff-employees) :is(input,select,button,summary){scroll-margin-block:78px 24px}
 @media(prefers-reduced-motion:reduce){.staff-tabs.staff-workflow button,.studio-submit,.workflow-secondary,.workflow-danger{transition:none;animation:none}}
+
+.append-variant summary{min-height:44px;align-content:center;overflow-wrap:anywhere}
+.append-variant form,.append-variant-search{margin-top:10px;min-width:0}
+.append-variant :is(h3,p,label,strong,small){overflow-wrap:anywhere}
+.append-variant button{min-height:44px}
+.append-variant-results{padding:0;list-style:none;display:grid;gap:8px}
+.append-variant-results button{width:100%;text-align:start;display:grid;gap:4px;white-space:normal}
+.append-variant-results small{font-weight:500}
+.append-variant-pages{display:flex;flex-wrap:wrap;gap:8px}
+.append-variant :is(input,video){max-width:100%;min-width:0}
+.append-variant video{height:auto}
