@@ -28,9 +28,11 @@ const quickProduct=z.object({
  available:z.boolean().default(true),barcode:barcode.optional(),
  image:photoPayload.optional(),
 }).strict();
+const optionLabel=safe.pipe(z.string().max(50)).refine(value=>/[\p{L}\p{N}]/u.test(value));
 const optionSchema=z.object({
- label:safe.pipe(z.string().max(50)),price,barcode:barcode.optional(),image:photoPayload.optional()
+ label:optionLabel,price,barcode:barcode.optional(),image:photoPayload.optional()
 }).strict();
+const appendOptionSchema=optionSchema.extend({original_label:optionLabel.optional()});
 const groupSchema=z.object({
  name:safe,category:productCategory.default('other'),image:photoPayload.optional(),
  variants:z.array(optionSchema).min(2).max(8)
@@ -155,23 +157,43 @@ async function appendCatalogVariant(db,id,option){
   return await db.transaction(async tx=>{
    // Serialize with manual creation and family edits; the unique indexes are the final guard.
    await tx.query('SELECT pg_advisory_xact_lock(610045)');
-   const group=(await tx.query(
+   let group=(await tx.query(
     'SELECT name_uz,name_ru FROM product_groups WHERE id=$1',[id])).rows[0];
-   if(!group)return {code:404,error:'unknown_group'};
-   const rows=(await tx.query(`SELECT category,sample,variant_position,
-    catalog_option_key(variant_label)=catalog_option_key($2) AS duplicate
-    FROM products WHERE group_id=$1 AND archived_at IS NULL ORDER BY variant_position`,[id,option.label])).rows;
-   const anchor=rows.find(row=>!row.sample);
-   if(!anchor)return {code:404,error:'unknown_group'};
-   if(rows.some(row=>row.duplicate))return {code:409,error:'duplicate_variant'};
-   const positions=new Set(rows.map(row=>row.variant_position));
-   const after=rows.at(-1).variant_position+1;
-   const position=after<8?after:[0,1,2,3,4,5,6,7].find(i=>!positions.has(i));
-   if(position===undefined)return {code:409,error:'variant_limit'};
+   let category,position;
+   if(option.original_label){
+    if(group)return {code:409,error:'catalog_changed'};
+    const original=(await tx.query(`SELECT name_uz,name_ru,category,group_id
+     FROM products WHERE id=$1 AND archived_at IS NULL AND NOT sample FOR UPDATE`,[id])).rows[0];
+    if(!original)return {code:404,error:'unknown_group'};
+    if(original.group_id)return {code:409,error:'catalog_changed'};
+    const {rows:[{duplicate}]}=await tx.query('SELECT catalog_option_key($1)=catalog_option_key($2) AS duplicate',[option.original_label,option.label]);
+    if(duplicate)return {code:409,error:'duplicate_variant'};
+    group=original;
+    category=original.category;
+    position=1;
+    // Keep both the public card ID and original purchasable ID. The original photo
+    // stays on that SKU. Past order snapshots, prices, stock, and offers are untouched.
+    await tx.query('INSERT INTO product_groups(id,name_uz,name_ru) VALUES ($1,$2,$3)',[id,original.name_uz,original.name_ru]);
+    await tx.query(`UPDATE products SET group_id=id,variant_label=$2,variant_position=0,
+     name_uz=name_uz||' · '||$2,name_ru=name_ru||' · '||$2 WHERE id=$1`,[id,option.original_label]);
+   }else{
+    if(!group)return {code:404,error:'unknown_group'};
+    const rows=(await tx.query(`SELECT category,sample,variant_position,
+     catalog_option_key(variant_label)=catalog_option_key($2) AS duplicate
+     FROM products WHERE group_id=$1 AND archived_at IS NULL ORDER BY variant_position`,[id,option.label])).rows;
+    const anchor=rows.find(row=>!row.sample);
+    if(!anchor)return {code:404,error:'unknown_group'};
+    if(rows.some(row=>row.duplicate))return {code:409,error:'duplicate_variant'};
+    category=anchor.category;
+    const positions=new Set(rows.map(row=>row.variant_position));
+    const after=rows.at(-1).variant_position+1;
+    position=after<8?after:[0,1,2,3,4,5,6,7].find(i=>!positions.has(i));
+    if(position===undefined)return {code:409,error:'variant_limit'};
+   }
    const itemId=randomUUID();
    const product=(await tx.query(`INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available,barcode,group_id,variant_label,variant_position)
     VALUES ($1,$2,$3,$4,$5,0,$6,true,$7,$8,$9,$10) RETURNING id,sku,price,category,available,barcode,variant_label AS label`,
-    [itemId,'MF-'+itemId,group.name_uz+' · '+option.label,group.name_ru+' · '+option.label,option.price,anchor.category,option.barcode??null,id,option.label,position])).rows[0];
+    [itemId,'MF-'+itemId,group.name_uz+' · '+option.label,group.name_ru+' · '+option.label,option.price,category,option.barcode??null,id,option.label,position])).rows[0];
    if(photo)await tx.query('INSERT INTO product_photos(product_id,jpeg_base64) VALUES ($1,$2)',[itemId,photo]);
    return {code:201,product};
   });
@@ -187,22 +209,31 @@ export function mountCatalog(api,db){
   const q=z.string().trim().min(2).max(100).parse(req.query.q);
   const offset=z.coerce.number().int().min(0).max(1000000).parse(req.query.offset||0);
   const pattern='%'+q.replace(/[\\%_]/g,m=>'\\'+m)+'%';
-  const {rows}=await db.query(`SELECT g.id,g.name_uz,g.name_ru,opts.labels,
-   g.shared_jpeg_base64 IS NOT NULL AS has_shared_photo
+  const {rows}=await db.query(`WITH candidates AS (SELECT g.id,g.name_uz,g.name_ru,opts.labels,
+   g.shared_jpeg_base64 IS NOT NULL AS has_shared_photo,
+   NULL::text AS barcode,NULL::integer AS price,NULL::text AS sku,opts.code_match
    FROM product_groups g
    JOIN LATERAL (
     SELECT array_agg(p.variant_label ORDER BY p.variant_position) AS labels,
-     bool_or(NOT p.sample) AS eligible,bool_or(p.barcode=$3 OR p.sku=$2 OR p.name_uz ILIKE $1 OR p.name_ru ILIKE $1) AS matched
+     bool_or(NOT p.sample) AS eligible,bool_or(p.barcode=$3 OR p.sku=$2 OR p.name_uz ILIKE $1 OR p.name_ru ILIKE $1) AS matched,
+     bool_or(p.barcode=$3 OR p.sku=$2) AS code_match
     FROM products p WHERE p.group_id=g.id AND p.archived_at IS NULL
    ) opts ON opts.eligible
    WHERE g.name_uz ILIKE $1 OR g.name_ru ILIKE $1 OR opts.matched
-   ORDER BY (catalog_name_key(g.name_uz)=catalog_name_key($2) OR catalog_name_key(g.name_ru)=catalog_name_key($2)) DESC,g.name_uz,g.id LIMIT 12 OFFSET $4`,
+   UNION ALL
+   SELECT p.id,p.name_uz,p.name_ru,ARRAY[]::text[],false,p.barcode,p.price,p.sku,(p.barcode=$3 OR p.sku=$2)
+   FROM products p WHERE p.group_id IS NULL AND p.archived_at IS NULL AND NOT p.sample
+    AND (p.name_uz ILIKE $1 OR p.name_ru ILIKE $1 OR p.sku=$2 OR p.barcode=$3)
+   )
+   SELECT id,name_uz,name_ru,labels,has_shared_photo,barcode,price,sku FROM candidates
+   ORDER BY code_match IS TRUE DESC,
+    (catalog_name_key(name_uz)=catalog_name_key($2) OR catalog_name_key(name_ru)=catalog_name_key($2)) DESC,name_uz,id LIMIT 12 OFFSET $4`,
    [pattern,q,q.normalize('NFKC').toUpperCase(),offset]);
   res.json(rows);
  });
  api.post('/staff/catalog/groups/:id/variants',async(req,res)=>{
   const id=z.uuid().parse(req.params.id);
-  const result=await appendCatalogVariant(db,id,optionSchema.parse(req.body));
+  const result=await appendCatalogVariant(db,id,appendOptionSchema.parse(req.body));
   res.status(result.code).json(result.product??{error:result.error});
  });
  api.get('/staff/catalog/products',async(req,res)=>{

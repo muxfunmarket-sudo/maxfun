@@ -26,3 +26,5 @@ Automated QA uses synthetic data and does not create live customer orders, trans
 - Authorized product-creation staff can append one option to a saved product family by name or existing code. The variant inherits the category and optionally the shared photo, with independent price, barcode and photo.
 - No migration or rewrite of existing products or order items. Duplicate normalized sizes and active barcodes are refused, including concurrent repeated submissions. Maximum eight current options per family.
 - Separate photo and scanner controls are available in Uzbek, Russian and English. The mobile check uses isolated synthetic sessions and a file fixture for the camera input, not Android camera hardware. No production or live bot changes.
+
+- A single product can become the first option under its existing card ID. The employee labels the old size and adds a new one. Its original SKU, photo, barcode, base and sale prices, and old order snapshots are preserved. A failed or concurrent conversion does not leave a partial group. No migration is required.

@@ -107,3 +107,48 @@ test('one card with real selectable option ids, photos, atomic creation and norm
  assert.deepEqual(await append(card.id,{label:'7 L',price:25000}),[409,{error:'variant_limit'}]);
  assert.equal((await listPublicProducts(db,{q:'Coca-Cola'}))[0].variants.length,8);
 });
+
+test('a single item becomes two variants without changing its identity, photo, offer or prior order',async t=>{
+ const db=new PGlite();
+ const folder=new URL('../../database/migrations/',import.meta.url);
+ for(const path of (await readdir(folder)).sort())await db.exec(await readFile(new URL(path,folder),'utf8'));
+ const app=express();app.use(express.json());mountCatalog(app,db);mountPublicProductPhotos(app,db);
+ const server=app.listen(0,'127.0.0.1');
+ t.after(async()=>{await new Promise(r=>server.close(r));await db.close()});await once(server,'listening');
+ const base='http://127.0.0.1:'+server.address().port+'/staff/catalog/';
+ const post=async(path,data)=>{const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return [r.status,await r.json()]};
+ const image=(await sharp({create:{width:16,height:16,channels:3,background:'#a50'}}).png().toBuffer()).toString('base64');
+ const [created,single]=await post('products',{name:'QA juice',category:'juices',price:8000,barcode:'QA-SINGLE',image});
+ assert.equal(created,201);
+ const actor='synthetic-conversion-buyer';
+ await db.query("INSERT INTO sessions(digest,expires) VALUES ($1,now()+interval '1 day')",[actor]);
+ const input={key:randomUUID(),name:'Synthetic buyer',phone:'+998000000256',items:[{id:single.id,quantity:1}],total:8000};
+ const order=await placeOrder(db,actor,input);
+ await db.query(`INSERT INTO catalog_promotions(id,product_id,title,sale_price,starts_at,ends_at)
+  VALUES ($1,$2,'Synthetic discount',7500,now()-interval '1 hour',now()+interval '1 hour')`,[randomUUID(),single.id]);
+ const photo=async()=>Buffer.from(await (await fetch(base.replace('/staff/catalog/','/products/'+single.id+'/photo'))).arrayBuffer());
+ const before=await photo();
+ const first=(await (await fetch(base+'groups?q=QA-SINGLE')).json())[0];
+ assert.deepEqual([first.id,first.labels],[single.id,[]]);
+ const route='groups/'+single.id+'/variants';
+ const option={original_label:'0,5 L',label:'1 L',price:13000,barcode:'QA-NEW'};
+ assert.deepEqual(await post(route,{...option,label:'0.5 L'}),[409,{error:'duplicate_variant'}]);
+ assert.deepEqual(await post(route,{...option,barcode:'QA-SINGLE'}),[409,{error:'duplicate_barcode'}]);
+ assert.equal((await listPublicProducts(db,{q:'QA-SINGLE'}))[0].variants.length,0);
+ const two=await Promise.all([post(route,option),post(route,option)]);
+ assert.deepEqual(two.map(x=>x[0]).sort(),[201,409]);
+ assert.deepEqual(two.find(x=>x[0]===409)[1],{error:'catalog_changed'});
+ const cards=await listPublicProducts(db,{q:'QA juice'});
+ assert.equal(cards.length,1);
+ assert.equal(cards[0].id,single.id);
+ assert.deepEqual(cards[0].variants.map(v=>[v.label,v.price]),[['0,5 L',7500],['1 L',13000]]);
+ assert.equal(cards[0].variants[0].id,single.id);
+ assert.equal(cards[0].variants[0].regular_price,8000);
+ assert.equal(cards[0].variants[0].photo_id,single.id);
+ assert.deepEqual(await photo(),before);
+ const row=(await db.query('SELECT sku,barcode,price,category FROM products WHERE id=$1',[single.id])).rows[0];
+ assert.deepEqual(row,{sku:single.sku,barcode:'QA-SINGLE',price:8000,category:'juices'});
+ assert.deepEqual((await db.query('SELECT name,price,product_id FROM order_items WHERE order_id=$1',[order.id])).rows,[{name:'QA juice',price:8000,product_id:single.id}]);
+ assert.equal((await placeOrder(db,actor,input)).id,order.id);
+ assert.deepEqual((await listPublicProducts(db,{q:'QA-NEW'}))[0].variants,cards[0].variants);
+});

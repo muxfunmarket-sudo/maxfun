@@ -17,6 +17,6 @@ Mijoz katalogda bitta kartochkani ko‘radi, keyin hajm yoki turini tanlaydi. Bu
 
 ### Keyingi smenada yangi hajm kelsa
 
-**Mahsulot qo‘shish → Mavjud mahsulotga variant qo‘shish** bo‘limini oching. Variantli mahsulotni nomi yoki uning mavjud shtrix-kodi bilan toping. Yangi hajm va narxni yozing. Shtrix-kodni skanerlash yoki qo‘lda kiritish, kamerada alohida rasm olish yoki galereyadan tanlash ixtiyoriy. Alohida rasm kiritilmasa, mahsulotning umumiy rasmi mavjud bo‘lsa, o‘sha rasm ishlatiladi.
+**Mahsulot qo‘shish → Mavjud mahsulotga variant qo‘shish** bo‘limini oching. Mahsulotni nomi yoki mavjud shtrix-kodi bilan toping. Agar u avval bitta hajmda kiritilgan bo‘lsa, hozirgi hajmini ham yozing (masalan, 0.5 L). Hozirgi narx, kod va rasm saqlanadi. Yangi hajm va narxni yozing. Shtrix-kodni skanerlash yoki qo‘lda kiritish, kamerada alohida rasm olish yoki galereyadan tanlash ixtiyoriy. Alohida rasm kiritilmasa, mahsulotning umumiy rasmi mavjud bo‘lsa, o‘sha rasm ishlatiladi.
 
-**Variantni saqlash**ni bosing. Yangi hajm o‘sha kartochkada chiqadi; avvalgi variantlar va buyurtmalar o‘zgarmaydi. Bir kartochkada ko‘pi bilan 8 ta variant. Bu bo‘lim allaqachon variantli bo‘lgan mahsulotlarga mo‘ljallangan; bitta alohida mahsulotni variantli kartochkaga aylantirmaydi.
+**Variantni saqlash**ni bosing. Yangi hajm o‘sha kartochkada chiqadi; avvalgi variantlar va buyurtmalar o‘zgarmaydi. Bir kartochkada ko‘pi bilan 8 ta variant.

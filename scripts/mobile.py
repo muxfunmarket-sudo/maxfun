@@ -262,7 +262,7 @@ with sync_playwright() as pw:
     assert shift.get_by_role("button",name="Boshqaruv",exact=True).count()==0
     assert shift.locator("main").get_attribute("data-resolved-theme")=="dark"
     shift.get_by_text("Mavjud mahsulotga variant qo‘shish",exact=True).click()
-    shift.get_by_label("Variantli mahsulot nomi yoki kodi").fill("Coca-Cola QA")
+    shift.get_by_label("Mahsulotni nomi yoki kodi bilan topish").fill("Coca-Cola QA")
     shift.get_by_role("button",name="Coca-Cola QA",exact=False).click()
     shift.get_by_text("Mavjud variantlar: 0.5 L · 1 L · 2 L",exact=True).wait_for()
     editor=shift.locator(".append-variant")
@@ -288,6 +288,19 @@ with sync_playwright() as pw:
     assert shift.request.get(url+"/api/v1/staff/catalog/products").status==403
     assert customer.request.get(url+"/api/v1/staff/catalog/groups?q=Coca-Cola").status==403
     print("PASS second employee appended a size at 320 px in dark mode using a camera-input fixture; duplicate rejected")
+    editor.get_by_role("button",name="Boshqa mahsulot tanlash").click()
+    editor.get_by_label("Mahsulotni nomi yoki kodi bilan topish").fill("QA xodim sharbati")
+    editor.get_by_role("button",name="QA xodim sharbati",exact=False).click()
+    editor.get_by_label("Hozirgi mahsulotning hajmi yoki turi").fill("0.5 L")
+    editor.get_by_label("Variant nomi yoki hajmi").fill("1 L")
+    editor.get_by_label("Variant narxi (so‘m)").fill("9500")
+    assert shift.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    save.click()
+    editor.get_by_text("Mavjud variantlar: 0.5 L · 1 L",exact=True).wait_for()
+    public=customer.request.get(url+"/api/v1/products?grouped=1&q=QA%20xodim%20sharbati").json()
+    assert len(public)==1 and [v["price"] for v in public[0]["variants"]]==[6000,9500]
+    print("PASS second employee converted a single SKU on a 320 px screen; one public card shows both prices")
+
     buyer=browser.new_page(viewport={"width":360,"height":800})
     buyer.goto(url)
     buyer.get_by_placeholder("Mahsulot qidirish...").fill("Coca-Cola QA")
