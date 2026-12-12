@@ -260,6 +260,37 @@ with sync_playwright() as pw:
     shift.goto(url+"/business#"+urlencode({"tgWebAppData":shift_data}))
     shift.get_by_role("button",name="Mahsulot qo‘shish",exact=True).click()
     assert shift.get_by_role("button",name="Boshqaruv",exact=True).count()==0
+    first_id=appointed.json()["id"]
+    second_id=second.json()["id"]
+    # The owner passes a ready taxi order to the outgoing shift, which can then
+    # hand it to a colleague without giving either extra payment permission.
+    state=next(o for o in operator.request.get(url+"/api/v1/staff/orders").json() if o["name"]=="QA DELIVERY")
+    path=url+"/api/v1/staff/orders/"+state["id"]+"/handoff"
+    assert operator.request.post(path,data={"to":first_id,"revision":state["handoff_revision"]}).ok
+    employee.get_by_role("button",name="Buyurtmalar",exact=False).click()
+    employee.get_by_role("button",name="Yangilash",exact=True).click()
+    outgoing=employee.locator("article").filter(has_text="QA DELIVERY")
+    outgoing.get_by_text("Mijoz manzili: QA manual landmark",exact=True).wait_for()
+    outgoing.get_by_role("button",name="Xodimga topshirish").click()
+    outgoing.get_by_label("Keyingi xodim").select_option(second_id)
+    confirm_handoff=outgoing.get_by_role("button",name="Topshirishni tasdiqlash")
+    assert confirm_handoff.bounding_box()["height"]>=44
+    confirm_handoff.click()
+    employee.get_by_text("Buyurtma topshirildi.",exact=True).wait_for()
+    outgoing.get_by_text("Mijoz manzili va telefoni yashirilgan.",exact=True).wait_for()
+    assert not outgoing.get_by_text("QA manual landmark",exact=False).count()
+    assert not outgoing.get_by_role("button",name="Xodimga topshirish").count()
+    shift.get_by_role("button",name="Buyurtmalar",exact=False).click()
+    shift.get_by_role("button",name="Yangilash",exact=True).click()
+    incoming=shift.locator("article").filter(has_text="QA DELIVERY")
+    incoming.get_by_role("heading",name="Tayyor",exact=True).wait_for()
+    incoming.get_by_text("Mijoz manzili: QA manual landmark",exact=True).wait_for()
+    assert incoming.get_by_role("button",name="Haydovchilarga taklif qilish").is_visible()
+    assert shift.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    after=next(o for o in shift.request.get(url+"/api/v1/staff/orders").json() if o["id"]==state["id"])
+    assert after["claimed_by"]==second_id and after["delivery"]==state["delivery"] and after["payment_status"]==state["payment_status"]
+    shift.get_by_role("button",name="Mahsulot qo‘shish",exact=True).click()
+    print("PASS 360/320 px owner and employee shift handoff, ready taxi order unchanged, address visibility follows assignee")
     assert shift.locator("main").get_attribute("data-resolved-theme")=="dark"
     shift.get_by_text("Mavjud mahsulotga variant qo‘shish",exact=True).click()
     shift.get_by_label("Mahsulotni nomi yoki kodi bilan topish").fill("Coca-Cola QA")

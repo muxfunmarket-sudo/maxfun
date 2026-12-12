@@ -20,3 +20,9 @@ Mijoz katalogda bitta kartochkani ko‘radi, keyin hajm yoki turini tanlaydi. Bu
 **Mahsulot qo‘shish → Mavjud mahsulotga variant qo‘shish** bo‘limini oching. Mahsulotni nomi yoki mavjud shtrix-kodi bilan toping. Agar u avval bitta hajmda kiritilgan bo‘lsa, hozirgi hajmini ham yozing (masalan, 0.5 L). Hozirgi narx, kod va rasm saqlanadi. Yangi hajm va narxni yozing. Shtrix-kodni skanerlash yoki qo‘lda kiritish, kamerada alohida rasm olish yoki galereyadan tanlash ixtiyoriy. Alohida rasm kiritilmasa, mahsulotning umumiy rasmi mavjud bo‘lsa, o‘sha rasm ishlatiladi.
 
 **Variantni saqlash**ni bosing. Yangi hajm o‘sha kartochkada chiqadi; avvalgi variantlar va buyurtmalar o‘zgarmaydi. Bir kartochkada ko‘pi bilan 8 ta variant.
+
+### Smena almashganda buyurtmani topshirish
+
+**Buyurtmalar** bo‘limida, olingan faol buyurtmada **Xodimga topshirish**ni bosing. Keyingi faol xodimni tanlang va **Topshirishni tasdiqlash**ni bosing. Buni hozirgi tayyorlovchi yoki do‘kon egasi qiladi. Ro‘yxatda Telegram orqali tayinlangan faol xodimlar turadi.
+
+Keyingi xodim shu buyurtmani Business ro‘yxatida yoki xodimlar botidagi **Faol buyurtmalar** ro‘yxatida ko‘radi. Mijozning manzili va telefoni avvalgi xodimga ro‘yxat yangilanganda ko‘rinmaydi. Buyurtma o‘sha bosqichdan davom etadi: xaridor javobi, CLICK tekshiruvi yoki taxi tayinlovi qaytadan boshlanmaydi. Topshirish CLICK to‘lovini tekshirish huquqini bermaydi.

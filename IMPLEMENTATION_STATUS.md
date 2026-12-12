@@ -28,3 +28,8 @@ Automated QA uses synthetic data and does not create live customer orders, trans
 - Separate photo and scanner controls are available in Uzbek, Russian and English. The mobile check uses isolated synthetic sessions and a file fixture for the camera input, not Android camera hardware. No production or live bot changes.
 
 - A single product can become the first option under its existing card ID. The employee labels the old size and adds a new one. Its original SKU, photo, barcode, base and sale prices, and old order snapshots are preserved. A failed or concurrent conversion does not leave a partial group. No migration is required.
+
+## Staff shift handoff (PR #6 draft)
+- Current claimant or owner can explicitly assign an open order to another active Telegram-linked employee from Business. The order remains in the incoming worker's existing Business and staff-bot queues; no extra bot message is sent.
+- The server serializes handoff with other order changes, checks the current assignment revision, records an append-only handoff, and retains the prior order, pending substitute, payment, and delivery states. Contact access follows the new claimant; existing owner access and independent CLICK permission are unchanged.
+- Additive migration 042 creates only the handoff log and its index. Synthetic repeated application preserved commerce rows. The mobile browser QA uses two synthetic staff identities; live Telegram delivery was not tested.

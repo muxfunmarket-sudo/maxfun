@@ -69,3 +69,7 @@
 .append-variant-pages{display:flex;flex-wrap:wrap;gap:8px}
 .append-variant :is(input,video){max-width:100%;min-width:0}
 .append-variant video{height:auto}
+.staff-handoff{margin-top:12px;min-width:0;overflow-wrap:anywhere}
+.staff-handoff button,.staff-handoff select{min-height:44px;max-width:100%}
+.staff-handoff form{padding:10px}
+.staff-handoff form button{margin-inline-end:6px}
