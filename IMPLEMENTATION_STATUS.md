@@ -33,3 +33,7 @@ Automated QA uses synthetic data and does not create live customer orders, trans
 - Current claimant or owner can explicitly assign an open order to another active Telegram-linked employee from Business. The order remains in the incoming worker's existing Business and staff-bot queues; no extra bot message is sent.
 - The server serializes handoff with other order changes, checks the current assignment revision, records an append-only handoff, and retains the prior order, pending substitute, payment, and delivery states. Contact access follows the new claimant; existing owner access and independent CLICK permission are unchanged.
 - Additive migration 042 creates only the handoff log and its index. Synthetic repeated application preserved commerce rows. The mobile browser QA uses two synthetic staff identities; live Telegram delivery was not tested.
+
+## CLICK consent boundary during code recovery (PR #6 draft)
+- Additive migration 043 blocks the payment-to-receipt transition while a replacement is still pending, even when running the pre-pilot confirm-stock write sequence. Its transaction cannot leave payment instructions, order acceptance or an event half-written.
+- An existing receipt in review and ordinary orders are unaffected. Old app error copy and notification workers are not backported; a compatible forward recovery build is needed to resume the pending-order workflow. No live rollback, data restore or deployment was performed.

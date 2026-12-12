@@ -12,3 +12,9 @@ MAXFUN sayti, Telegram Mini App va ikkita Android ilovasi bir xil backenddan foy
 
 ## Sinov chegarasi
 Sayt mobile Chromium’da, navbat va buyurtmalar ajratilgan bazada sinovdan o‘tadi. Telegram yuborilishi bo‘yicha sinovlar soxta qabul qiluvchilardan foydalanadi. Uzilish aynan Telegram qabul qilgan va javob qaytgan oraliqda bo‘lsa, bir xil buyurtma xabari takrorlanishi mumkin; buyurtmaning o‘zi qayta ochilmaydi. Jonli mijoz kartasi, to‘lovi yoki haydovchi bilan yo‘lda sinov bu avtomatlashtirilgan tekshiruvga kirmaydi.
+
+### Chiqarilgan kodni qaytarish kerak bo‘lsa
+
+- Oddiy dastur xatosida baza nusxasini qayta ulamang. Nusxa olingandan keyin yozilgan buyurtma, to‘lov va katalog o‘zgarishlari u nusxada bo‘lmaydi. Tiklash faqat ma’lumotlar buzilgan favqulodda holat uchun.
+- 043 migratsiyasi ishlagan bazada eski kod xaridor javobini kutayotgan CLICK buyurtmasi uchun rekvizitni ocha olmaydi. Eski ekran bu holatni tushuntirmasligi mumkin. Ishni davom ettirish uchun xaridor roziligi, chek ko‘rigi va bildirishnoma navbatini tushunadigan tuzatilgan versiyani chiqaring.
+- Jonli ishga tushirishdan avval avvalgi ishlaydigan versiyani va zaxira vaqtini yozib qo‘ying. Joriy bazani saqlagan holda eski va tuzatilgan kod bilan qaytish ssenariysini sintetik bazada tekshiring. `/ready` bazaga ulanishni tasdiqlaydi, lekin Telegram xabari yoki CLICK ish jarayonini to‘liq tekshirmaydi.
