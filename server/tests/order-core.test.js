@@ -41,7 +41,7 @@ test('quote and checkout batch 100 cart lines, retain snapshots, and replay once
  };
  queryCount=0;
  const order=await placeOrder(measured,actor,body);
- assert.equal(queryCount,6);
+ assert.equal(queryCount,8); // Two bounded quota queries; no per-item reads.
  assert.equal(order.created,true);
  const stored=(await db.query('SELECT product_id,name,quantity,price FROM order_items WHERE order_id=$1',[order.id])).rows;
  assert.equal(stored.length,100);
@@ -67,6 +67,8 @@ test('quote and checkout batch 100 cart lines, retain snapshots, and replay once
  const click=await placeOrder(db,actor,{...other,key:randomUUID(),payment_method:'click',shipping});
  const snapshot=(await db.query('SELECT o.delivery_fee,p.status,p.amount,p.destination,d.customer_pays_taxi FROM orders o JOIN payments p ON p.order_id=o.id JOIN deliveries d ON d.order_id=o.id WHERE o.id=$1',[click.id])).rows[0];
  assert.deepEqual(snapshot,{delivery_fee:0,status:'awaiting_stock',amount:15000,destination:null,customer_pays_taxi:true});
+ // The quote stress edges below are a separate purchase, not a fourth open request.
+ await db.query("UPDATE orders SET status='collected' WHERE id=$1",[order.id]);
  const large={...body,key:randomUUID(),items:[{id:items[0].id,quantity:999}],total:99_900_000_000};
  await assert.rejects(placeOrder(db,actor,{...large,payment_method:'click'}),{code:'click_total_limit'});
  assert.equal((await db.query('SELECT id FROM orders WHERE customer=$1 AND request_key=$2',[actor,large.key])).rows.length,0);

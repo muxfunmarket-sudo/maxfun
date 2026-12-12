@@ -21,3 +21,19 @@ Automated QA uses synthetic data and does not create live customer orders, trans
 - Owner-created, date-bounded SKU discounts are applied by server catalog and order calculations. Curated collections expose real active products with individual prices. Telegram promotion broadcasts use owner preview/confirmation and explicit recipient consent.
 - New taxi checkouts record zero store delivery fee and tell the customer to pay the driver separately. Historic charges are unchanged. Goods paid through manual CLICK may be dispatched only after independent receipt/payment verification. This does not add customer credit or private accounts receivable.
 - See [customer and owner guide](docs/MAXFUN_NEXT_UZ.md) for current scope and launch gates.
+
+## Existing product variants (PR #6 draft)
+- Authorized product-creation staff can append one option to a saved product family by name or existing code. The variant inherits the category and optionally the shared photo, with independent price, barcode and photo.
+- No migration or rewrite of existing products or order items. Duplicate normalized sizes and active barcodes are refused, including concurrent repeated submissions. Maximum eight current options per family.
+- Separate photo and scanner controls are available in Uzbek, Russian and English. The mobile check uses isolated synthetic sessions and a file fixture for the camera input, not Android camera hardware. No production or live bot changes.
+
+- A single product can become the first option under its existing card ID. The employee labels the old size and adds a new one. Its original SKU, photo, barcode, base and sale prices, and old order snapshots are preserved. A failed or concurrent conversion does not leave a partial group. No migration is required.
+
+## Staff shift handoff (PR #6 draft)
+- Current claimant or owner can explicitly assign an open order to another active Telegram-linked employee from Business. The order remains in the incoming worker's existing Business and staff-bot queues; no extra bot message is sent.
+- The server serializes handoff with other order changes, checks the current assignment revision, records an append-only handoff, and retains the prior order, pending substitute, payment, and delivery states. Contact access follows the new claimant; existing owner access and independent CLICK permission are unchanged.
+- Additive migration 042 creates only the handoff log and its index. Synthetic repeated application preserved commerce rows. The mobile browser QA uses two synthetic staff identities; live Telegram delivery was not tested.
+
+## CLICK consent boundary during code recovery (PR #6 draft)
+- Additive migration 043 blocks the payment-to-receipt transition while a replacement is still pending, even when running the pre-pilot confirm-stock write sequence. Its transaction cannot leave payment instructions, order acceptance or an event half-written.
+- An existing receipt in review and ordinary orders are unaffected. Old app error copy and notification workers are not backported; a compatible forward recovery build is needed to resume the pending-order workflow. No live rollback, data restore or deployment was performed.

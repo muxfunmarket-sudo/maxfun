@@ -1,5 +1,7 @@
 import type {ReactNode} from 'react';
 import {tap} from './native';
+import {ShopShortcut} from './ShopShortcut';
+import {DockGlyph,MarketCategoryIcon} from './MarketIcons';
 
 export type CustomerScreen='shop'|'cart'|'history'|'profile';
 export type CustomerLocale='uz'|'ru'|'en';
@@ -39,11 +41,20 @@ export function CustomerNav({locale,screen,count,select}:{locale:CustomerLocale;
  const t=(uz:string,ru:string,en:string)=>translate(locale,uz,ru,en);
  const labels={shop:t('Bosh sahifa','Главная','Home'),cart:t('Savat','Корзина','Cart'),history:t('Buyurtmalarim','Мои заказы','My orders'),profile:t('Profil','Профиль','Profile')};
  return <nav className="customer-nav mf-dock" aria-label={t('Asosiy bo‘limlar','Основные разделы','Main navigation')}>
-  {(Object.keys(labels) as CustomerScreen[]).map(id=><button type="button" key={id} aria-label={labels[id]+(id==='cart'?' · '+count:'')} aria-current={id===screen?'page':undefined} onClick={()=>{tap();select(id)}}>
-   <span className="mf-dock-icon"><ShopIcon name={id}/>{id==='cart'&&count>0&&<span className="mf-cart-count" key={count} aria-hidden="true">{count>99?'99+':count}</span>}</span>
+  {(Object.keys(labels) as CustomerScreen[]).map(id=><button type="button" key={id} data-tab={id} aria-label={labels[id]+(id==='cart'?' · '+count:'')} aria-current={id===screen?'page':undefined} onClick={()=>{tap();select(id)}}>
+   <span className="mf-dock-icon"><DockGlyph screen={id}/>{id==='cart'&&count>0&&<span className="mf-cart-count" key={count} aria-hidden="true">{count>99?'99+':count}</span>}</span>
    <span className="mf-dock-label">{labels[id]}</span>
   </button>)}
  </nav>;
+}
+export function MarketCategories({locale,selected,select}:{locale:CustomerLocale;selected:string;select:(category:string)=>void}){
+ const t=(uz:string,ru:string,en:string)=>translate(locale,uz,ru,en);
+ const options=[['','Barchasi','Все','All'] as const,...shopCategories];
+ return <div className="catalog-categories mf-categories mf-market-categories" aria-label={t('Mahsulot toifalari','Категории товаров','Product categories')}>
+  {options.map(([key,uz,ru,en])=><button type="button" key={key} aria-pressed={selected===key} onClick={()=>{tap();select(key)}}>
+   <MarketCategoryIcon category={key||'all'}/><span className="mf-category-label">{t(uz,ru,en)}</span>
+  </button>)}
+ </div>;
 }
 export function CustomerProfile({locale,theme,onLocale,onTheme,phone,connected,displayName,children}:{locale:CustomerLocale;theme:CustomerTheme;onLocale:(v:CustomerLocale)=>void;onTheme:(v:CustomerTheme)=>void;phone:string;connected:boolean;displayName?:string|null;children?:ReactNode}){
  const t=(uz:string,ru:string,en:string)=>translate(locale,uz,ru,en);
@@ -62,6 +73,7 @@ export function CustomerProfile({locale,theme,onLocale,onTheme,phone,connected,d
    <p>{t('Avtomatik rejim qurilmangiz sozlamasiga moslashadi.','Системная тема следует настройкам устройства.','System mode follows your device settings.')}</p>
    <div className="mf-profile-options">{(Object.keys(themeName) as CustomerTheme[]).map(id=><button key={id} type="button" aria-pressed={theme===id} onClick={()=>onTheme(id)}>{themeName[id]}</button>)}</div>
   </fieldset>
+  {connected&&<ShopShortcut locale={locale}/>}
   {children}
  </section>;
 }

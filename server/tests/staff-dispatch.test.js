@@ -12,7 +12,7 @@ import {guardOrderStaff,mountStaffDispatch,mountTelegramStaff} from '../staff-di
 test('staff group and panel share atomic claim, with verified actors and no customer details in alerts',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','012_staff_dispatch.sql','017_staff_telegram_auth.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','009_substitutions.sql','010_delivery.sql','012_staff_dispatch.sql','017_staff_telegram_auth.sql','022_telegram_profile.sql','035_telegram_webhook_updates.sql','040_employee_click_verification.sql','042_order_handoffs.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  const workers={owner:randomUUID(),operator:randomUUID(),other:randomUUID(),cashier:randomUUID()};
@@ -45,7 +45,8 @@ test('staff group and panel share atomic claim, with verified actors and no cust
  assert.equal(await disabled.notifyNewOrder(id),false);
  assert.equal(getChatCount,0);
  process.env.MAXFUN_STAFF_CHAT_ID=String(chat.id);
- const staff=mountTelegramStaff(bot,db,{publicOrigin:'https://staff.example.test',deliverApk:async(_telegram,chat,user)=>{apks.push([chat,user]);return true}});
+ let staffName='FixtureStaffBot';
+ const staff=mountTelegramStaff(bot,db,{publicOrigin:'https://staff.example.test',getStaffUsername:()=>staffName,deliverApk:async(_telegram,chat,user)=>{apks.push([chat,user]);return true}});
  assert.equal((await req('cashier',linkPath,'POST',{telegram_id:'101'})).status,403);
  const privateContext=(id,text)=>({chat:{type:'private',id},from:{id},message:{text},reply:async(...args)=>messages.push(args),answerCbQuery:async()=>{}});
  const start=(id,payload,type='private')=>staff.handleStaffStart({...privateContext(id),startPayload:payload,chat:{type,id}});
@@ -73,6 +74,21 @@ test('staff group and panel share atomic claim, with verified actors and no cust
  await handlers.get('staff_add')({...privateContext(102,'/staff_add 777'),chat:{type:'group',id:-5}});
  assert.deepEqual(await staff.welcomeButtons(privateContext(777)),[]);
  await handlers.get('staff_add')(privateContext(102,'/staff_add 777'));
+ assert.match(messages.at(-1)[0],/https:\/\/t\.me\/FixtureStaffBot/);
+ assert.equal(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].url,'https://t.me/FixtureStaffBot');
+ assert.equal(messages.at(-1)[1].protect_content,true);
+ assert.doesNotMatch(messages.at(-1)[0],/777/);
+ const invite=privateContext(102,'/staff_add 777');invite.from.language_code='ru';
+ await handlers.get('staff_add')(invite);
+ assert.match(messages.at(-1)[0],/в боте для сотрудников/);
+ assert.doesNotMatch(messages.at(-1)[0],/в этом боте/);
+ invite.from.language_code='en-US';
+ await handlers.get('staff_add')(invite);
+ assert.match(messages.at(-1)[0],/press Start in the staff bot/);
+ staffName=null;
+ await handlers.get('staff_add')(invite);
+ assert.match(messages.at(-1)[0],/staff bot is not ready yet/);
+ assert.equal(messages.at(-1)[1].reply_markup,undefined);
  const menu=await staff.welcomeButtons(privateContext(777));
  assert.equal(menu[0][0].web_app.url,'https://staff.example.test/business');
  assert.equal(menu[1][0].callback_data,'staff:apk');
@@ -123,6 +139,58 @@ test('staff group and panel share atomic claim, with verified actors and no cust
  await assert.rejects(db.transaction(tx=>guardOrderStaff(tx,id,{session:{role:'employee',employee_id:workers[loser]}},'ready')),{code:'order_claimed'});
  await db.transaction(tx=>guardOrderStaff(tx,id,{session:{role:'owner',employee_id:workers.owner}},'ready'));
  assert.equal((await db.query('SELECT claimed_by FROM orders WHERE id=$1',[id])).rows[0].claimed_by,claimed.claimed_by);
+ // A handoff changes only the assignee and records who transferred it.
+ const first=claimed.claimed_by===workers.operator?'operator':'other';
+ await db.query('INSERT INTO staff_telegram_links(employee_id,telegram_id) VALUES ($1,103)',[workers.other]);
+ const handoff='/staff/orders/'+id+'/handoff';
+ const key=(await db.query('SELECT claimed_at::text AS revision FROM orders WHERE id=$1',[id])).rows[0].revision;
+ const move={to:workers[loser],revision:key};
+ assert.equal((await req(loser,handoff)).status,403);
+ assert.equal((await req(loser,handoff,'POST',{to:workers[first],revision:key})).status,403);
+ assert.equal((await req(first,handoff,'POST',{to:workers.cashier,revision:key})).status,409);
+ assert.deepEqual((await (await req(first,handoff)).json()).map(x=>x.id),[workers[loser]]);
+ await db.query("UPDATE orders SET status='accepted' WHERE id=$1",[id]);
+ const results=await Promise.all([req(first,handoff,'POST',move),req('owner',handoff,'POST',move)]);
+ assert.equal(results.filter(r=>r.status===200).length,1);
+ assert.ok(results.some(r=>[403,409].includes(r.status)));
+ assert.equal((await req('owner',handoff,'POST',move)).status,409);
+ assert.deepEqual((await db.query('SELECT status,claimed_by FROM orders WHERE id=$1',[id])).rows[0],{status:'accepted',claimed_by:workers[loser]});
+ assert.equal((await db.query('SELECT * FROM order_handoffs WHERE order_id=$1',[id])).rows.length,1);
+ await assert.rejects(db.transaction(tx=>guardOrderStaff(tx,id,{session:{role:'employee',employee_id:workers[first]}},'ready')),{code:'order_claimed'});
+ const telegramFor={operator:101,other:103};
+ await handlers.get('staff_orders')(privateContext(telegramFor[loser]));
+ assert.match(messages.at(-1)[0],new RegExp(id.slice(0,8)));
+ await handlers.get('staff_orders')(privateContext(telegramFor[first]));
+ assert.doesNotMatch(messages.at(-1)[0],new RegExp(id.slice(0,8)));
+ // Run the add-only migration against populated commerce tables, then
+ // transfer a second order while it waits for buyer approval.
+ const pending=await makeOrder(), replacement=randomUUID();
+ await db.query("INSERT INTO products(id,sku,name_uz,name_ru,price,stock) VALUES($1,'qa2','Choy 2','Чай 2',125,10)",[replacement]);
+ await db.query("UPDATE orders SET payment_method='click' WHERE id=$1",[pending]);
+ await db.query("INSERT INTO payments(order_id,status,amount) VALUES($1,'awaiting_stock',200)",[pending]);
+ await db.query(`INSERT INTO order_substitutions(id,order_id,original_product_id,original_name,original_price,replacement_product_id,replacement_name,replacement_price,quantity,old_total,new_total,proposed_by)
+  VALUES($1,$2,$3,'Choy',100,$4,'Choy 2',125,2,200,250,'qa')`,[randomUUID(),pending,product,replacement]);
+ await db.query("INSERT INTO deliveries(order_id,address,fee,store_lat,store_lng,store_address) VALUES ($1,'Synthetic address',0,40,71,'Synthetic store')",[pending]);
+ assert.equal((await req(first,'/staff/orders/'+pending+'/claim','POST')).status,200);
+ const snap=async tables=>Object.fromEntries(await Promise.all(tables.map(async table=>[table,(await db.query('SELECT to_jsonb(t) AS row FROM '+table+' t ORDER BY to_jsonb(t)::text')).rows])));
+ const tables=['orders','order_items','payments','products','order_substitutions','deliveries'];
+ const before=await snap(tables);
+ const migration=await readFile(new URL('../../database/migrations/042_order_handoffs.sql',import.meta.url),'utf8');
+ await db.exec(migration);await db.exec(migration);
+ assert.deepEqual(await snap(tables),before);
+ const pendingKey=(await db.query('SELECT claimed_at::text AS revision FROM orders WHERE id=$1',[pending])).rows[0].revision;
+ const pendingPath='/staff/orders/'+pending+'/handoff';
+ await db.query('UPDATE employees SET active=false WHERE id=$1',[workers[loser]]);
+ assert.equal((await req(first,pendingPath,'POST',{to:workers[loser],revision:pendingKey})).status,409);
+ await db.query('UPDATE employees SET active=true WHERE id=$1',[workers[loser]]);
+ assert.equal((await req(first,pendingPath,'POST',{to:workers[loser],revision:pendingKey})).status,200);
+ const untouched=tables.filter(table=>table!=='orders');
+ assert.deepEqual(await snap(untouched),Object.fromEntries(untouched.map(table=>[table,before[table]])));
+ const next=(await db.query('SELECT status,payment_method,total,claimed_by FROM orders WHERE id=$1',[pending])).rows[0];
+ assert.deepEqual(next,{status:'new',payment_method:'click',total:200,claimed_by:workers[loser]});
+ await db.transaction(tx=>guardOrderStaff(tx,pending,{session:{role:'employee',employee_id:workers[loser]}},'accepted'));
+ assert.equal((await db.query('SELECT status FROM payments WHERE order_id=$1',[pending])).rows[0].status,'awaiting_stock');
+ await db.query('DELETE FROM staff_telegram_links WHERE employee_id=$1',[workers.other]);
  delete process.env.MAXFUN_STAFF_CHAT_ID;
  const optIn=mountTelegramStaff(bot,db),ownerToken=await link('owner','102');
  await optIn.handleStaffStart({...privateContext(102),startPayload:ownerToken});
@@ -154,7 +222,7 @@ test('staff group and panel share atomic claim, with verified actors and no cust
  }finally{bot.telegram.sendMessage=sendOriginal}
  let privateStart,privateClaim,accepted=0;
  const fakeApi={post(path,handler){assert.equal(path,'/telegram/staff/webhook');this.handler=handler}};
- const privateBot={telegram:{},start(fn){privateStart=fn},command(){},action(regex,fn){if(typeof regex!=='string')privateClaim=async(ctx,value)=>fn({...ctx,match:regex.exec(value)})},async handleUpdate(){accepted++}};
+ const privateBot={telegram:{async getMe(){return {id:7,is_bot:true,username:'synthetic_staff_bot'}},async getWebhookInfo(){return {url:''}}},start(fn){privateStart=fn},command(){},action(regex,fn){if(typeof regex!=='string')privateClaim=async(ctx,value)=>fn({...ctx,match:regex.exec(value)})},async handleUpdate(){accepted++}};
  const config={token:'staff-token-for-test',customerToken:'customer-token-for-test',sharedSecret:'test-only-secret',publicOrigin:'https://staff.example.test',register:false,makeBot:()=>privateBot};
  assert.equal(mountDedicatedStaffBot(fakeApi,db,{...config,token:config.customerToken})(),null);
  assert.equal(fakeApi.handler,undefined);
@@ -162,7 +230,7 @@ test('staff group and panel share atomic claim, with verified actors and no cust
  const appSecret=createHmac('sha256',config.sharedSecret).update('maxfun-staff-webhook\n'+config.token).digest('hex');
  const webhook=async header=>{
   let response;
-  await fakeApi.handler({get:()=>header,body:{}},{sendStatus(n){response=n}});
+  await fakeApi.handler({get:()=>header,body:{update_id:101}},{set(){},sendStatus(n){response=n}});
   return response;
  };
  assert.equal(await webhook(config.sharedSecret),403);

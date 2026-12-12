@@ -1,14 +1,17 @@
+import {mountOwnerReport} from './telegram-owner-report.js';
 import {createHash,randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import {permit} from './staff.js';
 import {activeTelegramStaff,appointTelegramEmployee,revokeTelegramEmployee} from './staff-auth.js';
 import {sendStaffApk} from './staff-apk.js';
 import {retryableStaffAlert} from './staff-alert-outbox.js';
+import {routePrivateStaffTelegram} from './order-notification-worker.js';
 
 const digest=token=>createHash('sha256').update(token).digest('hex');
 const eligible=role=>['owner','employee'].includes(role);
 const telegramID=z.string().regex(/^[1-9][0-9]{0,15}$/);
 const claimPrefix='staff-claim:';
+const openOrder=status=>['new','accepted','ready'].includes(status);
 const startPrefix='staff_';
 const claimAction=/^staff-claim:([0-9a-f-]{36})$/i;
 const startCode=/^staff_[A-Za-z0-9_-]{32}$/;
@@ -19,19 +22,19 @@ async function activeEmployee(tx,id){
  if(!employee?.active||!eligible(employee.role))fail(403,'forbidden');
  return employee;
 }
-async function lockedOrder(tx,id){
- const row=(await tx.query(`SELECT o.id,o.status,o.claimed_by, EXISTS (SELECT 1 FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee')) AS claimant_active FROM orders o WHERE id=$1 FOR UPDATE OF o`,[id])).rows[0];
+async function lockedOrder(tx,id,lock=true){
+ const row=(await tx.query(`SELECT o.id,o.status,o.claimed_by,o.claimed_at::text AS revision, EXISTS (SELECT 1 FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee')) AS claimant_active FROM orders o WHERE id=$1${lock?' FOR UPDATE OF o':''}`,[id])).rows[0];
  if(!row)fail(404,'unknown_order');
  return row;
 }
 async function assign(tx,order,employee){
- await tx.query('UPDATE orders SET claimed_by=$2,claimed_at=now() WHERE id=$1',[order.id,employee.id]);
+ await tx.query('UPDATE orders SET claimed_by=$2,claimed_at=clock_timestamp() WHERE id=$1',[order.id,employee.id]);
  return {id:order.id,claimed_by:employee.id};
 }
 export async function claimOrder(tx,{id,employeeId,telegramId}){
  const order=await lockedOrder(tx,id),employee=await activeEmployee(tx,employeeId);
  if(telegramId&&!(await tx.query('SELECT 1 FROM staff_telegram_links WHERE employee_id=$1 AND telegram_id=$2',[employeeId,telegramId])).rows.length)fail(403,'forbidden');
- if(!['new','accepted','ready'].includes(order.status))fail(409,'transition');
+ if(!openOrder(order.status))fail(409,'transition');
  if(order.claimed_by===employee.id)return {id,claimed_by:employee.id};
  if(order.claimed_by&&order.claimant_active)fail(409,'order_claimed');
  return assign(tx,order,employee);
@@ -41,6 +44,26 @@ export async function guardOrderStaff(tx,id,req,_nextStatus){
  const order=await lockedOrder(tx,id),employee=await activeEmployee(tx,req.session.employee_id);
  if(order.claimed_by&&order.claimant_active&&order.claimed_by!==employee.id&&employee.role!=='owner')fail(409,'order_claimed');
  if(!order.claimed_by||!order.claimant_active)await assign(tx,order,employee);
+}
+
+function canHandoff(order,actor){
+ if(!actor?.active||!eligible(actor.role)||actor.role!=='owner'&&order.claimed_by!==actor.id)fail(403,'forbidden');
+ if(!openOrder(order.status)||!order.claimed_by||!order.revision)fail(409,'handoff_unavailable');
+}
+async function handoffOrder(tx,id,actorId,{to,revision}){
+ const order=await lockedOrder(tx,id);
+ // Match owner-first ordering used by staff administration; lock both eligible
+ // actors consistently for transfers on different orders.
+ const {rows}=await tx.query(`SELECT e.id,e.role,e.active,
+  EXISTS(SELECT 1 FROM staff_telegram_links l WHERE l.employee_id=e.id) AS linked
+  FROM employees e WHERE e.id=ANY($1::uuid[]) ORDER BY (e.role='owner') DESC,e.id FOR UPDATE OF e`,[[actorId,to]]);
+ const actor=rows.find(e=>e.id===actorId),target=rows.find(e=>e.id===to);
+ canHandoff(order,actor);
+ if(order.revision!==revision)fail(409,'assignment_changed');
+ if(target?.role!=='employee'||!target.active||!target.linked||order.claimed_by===to)fail(409,'handoff_target');
+ const result=await assign(tx,order,target);
+ await tx.query('INSERT INTO order_handoffs(order_id,from_employee,to_employee,actor) VALUES ($1,$2,$3,$4)',[id,order.claimed_by,to,actorId]);
+ return result;
 }
 
 export function mountStaffDispatch(api,db){
@@ -68,6 +91,24 @@ export function mountStaffDispatch(api,db){
    await tx.query('UPDATE sessions SET expires=now() WHERE employee_id=$1 AND telegram_id IS NOT NULL',[employee.id]);
   });
   res.json({ok:true});
+ });
+ api.get('/staff/orders/:id/handoff',authenticated,async(req,res)=>{
+  const id=z.uuid().parse(req.params.id),actorId=req.session.employee_id;
+  const order=await lockedOrder(db,id,false);
+  const actor=(await db.query('SELECT id,role,active FROM employees WHERE id=$1',[actorId])).rows[0];
+  canHandoff(order,actor);
+  const {rows}=await db.query(`SELECT e.id,COALESCE(NULLIF(trim(concat_ws(' ',c.telegram_first_name,c.telegram_last_name)),''),
+     CASE WHEN e.username LIKE 'telegram-%' THEN '#'||right(l.telegram_id::text,6) ELSE e.username END) AS label
+   FROM employees e JOIN staff_telegram_links l ON l.employee_id=e.id
+   LEFT JOIN telegram_customers c ON c.id=l.telegram_id
+   WHERE e.active AND e.role='employee' AND e.id<>$1
+   ORDER BY label,e.id LIMIT 100`,[order.claimed_by]);
+  res.json(rows);
+ });
+ api.post('/staff/orders/:id/handoff',authenticated,async(req,res)=>{
+  const id=z.uuid().parse(req.params.id);
+  const payload=z.object({to:z.uuid().transform(v=>v.toLowerCase()),revision:z.string().min(1).max(80)}).strict().parse(req.body);
+  res.json(await db.transaction(tx=>handoffOrder(tx,id,req.session.employee_id,payload)));
  });
  api.post('/staff/orders/:id/claim',authenticated,async(req,res)=>{
   const id=z.uuid().parse(req.params.id);
@@ -99,8 +140,12 @@ async function linkEmployee(db,token,telegramId){
 const safeItem=name=>Array.from(String(name??'').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim()).slice(0,56).join('');
 const allowedGroup=chat=>['group','supergroup'].includes(chat?.type)&&!chat.username&&!chat.active_usernames?.length&&!chat.is_forum;
 const isPrivate=ctx=>ctx.chat?.type==='private'&&String(ctx.chat.id)===String(ctx.from?.id)&&telegramID.safeParse(String(ctx.from?.id)).success;
-const choose=(ctx,uz,ru)=>String(ctx.from?.language_code||'').startsWith('ru')?ru:uz;
-export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_URL,deliverApk=sendStaffApk,dedicated=false,getStaffTelegram}={}){
+const choose=(ctx,uz,ru,en=uz)=>{
+ const language=String(ctx.from?.language_code||'');
+ return language.startsWith('ru')?ru:language.startsWith('en')?en:uz;
+};
+export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_URL,deliverApk=sendStaffApk,dedicated=false,getStaffTelegram,getStaffUsername}={}){
+ mountOwnerReport(bot,db);
  function appButton(ctx){
   let url;try{url=new URL('/business',publicOrigin);}catch{return null;}
   return url.protocol==='https:'?{text:choose(ctx,'MAXFUN Business paneli','Панель MAXFUN Business'),web_app:{url:url.href}}:null;
@@ -133,7 +178,7 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
  }
  const unavailable=c=>choose(c,'Bu bo‘lim faqat faol MAXFUN xodimlari uchun.','Этот раздел доступен только действующим сотрудникам MAXFUN.');
  for(const [command,change,success] of [
-  ['staff_add',appointTelegramEmployee,['Xodimga ruxsat berildi. U botda /start bosishi kerak.','Сотрудник добавлен. Ему нужно нажать /start в этом боте.']],
+  ['staff_add',appointTelegramEmployee],
   ['staff_remove',revokeTelegramEmployee,['Xodim ruxsati bekor qilindi.','Доступ сотрудника отозван.']],
  ]){
   bot.command(command,async ctx=>{
@@ -144,6 +189,21 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
    if(args.length!==1||!telegramID.safeParse(args[0]).success)return ctx.reply('/'+command+' TELEGRAM_ID');
    try{
     await change(db,who.id,args[0],String(ctx.from.id));
+    if(command==='staff_add'){
+     const username=getStaffUsername?.();
+     if(!/^[A-Za-z0-9_]{5,32}$/.test(username??''))return ctx.reply(choose(ctx,
+      'Xodimga ruxsat berildi. Xodimlar boti hali tayyor emas; havola chiqqach, xodim o‘sha botda Start tugmasini bosishi kerak.',
+      'Сотрудник добавлен. Бот для сотрудников пока не готов; когда будет ссылка, сотруднику нужно нажать Start именно в нём.',
+      'Staff access granted. The staff bot is not ready yet; when its link is available, the employee should press Start there.'
+     ),{protect_content:true});
+     const url='https://t.me/'+username;
+     // The access reply stays private; its link can be copied without forwarding any ID.
+     return ctx.reply(choose(ctx,
+      'Xodimga ruxsat berildi. Xodimga '+url+' havolasini yuboring. U xodimlar botida Start tugmasini bossin.',
+      'Сотрудник добавлен. Отправьте ему ссылку '+url+'. Пусть нажмёт Start в боте для сотрудников.',
+      'Staff access granted. Share '+url+' with the employee so they can press Start in the staff bot.'
+     ),{protect_content:true,reply_markup:{inline_keyboard:[[{text:choose(ctx,'Xodimlar botini ochish','Открыть бот для сотрудников','Open staff bot'),url}]]}});
+    }
     return ctx.reply(choose(ctx,...success),{protect_content:true});
    }catch(err){
     if([400,403,404,409].includes(err?.status))return ctx.reply(choose(ctx,'Bu ID uchun amal bajarilmadi. Telegram ID va xodim holatini tekshiring.','Не удалось выполнить действие для этого ID. Проверьте ID и статус сотрудника.'));
@@ -158,7 +218,7 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
   if(!eligible(who?.role))return ctx.reply(unavailable(ctx));
   const {rows}=await db.query(`SELECT o.id,o.status,o.total,(o.claimed_by IS NULL OR NOT EXISTS (SELECT 1 FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee'))) AS claimable, COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) AS quantity
    FROM orders o WHERE o.status IN ('new','accepted','ready') AND ($1::boolean OR o.claimed_by IS NULL OR o.claimed_by=$2 OR NOT EXISTS (SELECT 1 FROM employees e WHERE e.id=o.claimed_by AND e.active AND e.role IN ('owner','employee')))
-   ORDER BY o.created DESC LIMIT 10`,[who.role==='owner',who.id]);
+   ORDER BY CASE WHEN NOT $1::boolean AND o.claimed_by=$2 THEN o.claimed_at END DESC NULLS LAST,o.created DESC LIMIT 10`,[who.role==='owner',who.id]);
   const states={new:['Yangi','Новый'],accepted:['Qabul qilingan','Принят'],ready:['Tayyor','Готов']};
   const lines=rows.map(o=>'#'+o.id.slice(0,8)+' · '+choose(ctx,...states[o.status])+' · '+Number(o.total).toLocaleString('ru-RU')+choose(ctx,' so‘m',' сум')+' · '+o.quantity+choose(ctx,' dona',' шт.'));
   const panel=appButton(ctx);
@@ -260,19 +320,9 @@ export function mountTelegramStaff(bot,db,{publicOrigin=process.env.PUBLIC_BASE_
  }
  async function sendPrivateStaffAlert(to,text,id,ledger){
   const options=(label,data)=>({protect_content:true,reply_markup:{inline_keyboard:[[{text:label,callback_data:data}]]}});
-  const dedicatedTransport=getStaffTelegram?.();
-  if(dedicatedTransport){
-   try{
-    await sendStaffAlert(to,text,options('Buyurtmani olish',claimPrefix+id),ledger,dedicatedTransport);
-    return;
-   }catch(error){
-    // Telegram rejected this send: they may have started only the customer bot.
-    // A timeout or rate limit is retried by the ledger, not routed twice immediately.
-    const code=Number(error?.response?.error_code??error?.status);
-    if(![400,401,403,404].includes(code))throw error;
-   }
-  }
-  await sendStaffAlert(to,text,options('Buyurtmalar', 'staff:orders'),ledger);
+  return routePrivateStaffTelegram(getStaffTelegram?.(),bot.telegram,(transport,dedicated)=>sendStaffAlert(
+   to,text,dedicated?options('Buyurtmani olish',claimPrefix+id):options('Buyurtmalar','staff:orders'),ledger,transport
+  ));
  }
  async function notifyNewOrder(id,ledger){
   if(!z.uuid().safeParse(id).success)return false;

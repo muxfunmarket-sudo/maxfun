@@ -1,6 +1,23 @@
 apply plugin: 'com.android.application'
 
 def staffBuild = providers.gradleProperty('maxfunStaff').orNull == 'true'
+def requireReleaseSigning = providers.gradleProperty('maxfunRequireSigning').orNull == 'true'
+def releaseSigningNames = ['MAXFUN_KEYSTORE_PATH', 'MAXFUN_STORE_PASSWORD', 'MAXFUN_KEY_ALIAS', 'MAXFUN_KEY_PASSWORD']
+def releaseSigning = releaseSigningNames.collectEntries { [(it): providers.environmentVariable(it).orNull] }
+def releaseSigningReady = releaseSigningNames.every { releaseSigning[it] }
+if (requireReleaseSigning && (!releaseSigningReady || !file(releaseSigning['MAXFUN_KEYSTORE_PATH']).isFile())) {
+    throw new GradleException('MAXFUN release signing is required but not configured')
+}
+
+def previewCode = staffBuild ? 4 : 10
+def previewName = staffBuild ? '1.0.3' : '1.0.9'
+def configuredCode = providers.environmentVariable('MAXFUN_RELEASE_VERSION_CODE').orNull
+def configuredName = providers.environmentVariable('MAXFUN_RELEASE_VERSION').orNull
+if (requireReleaseSigning && (!(configuredCode ==~ /[1-9][0-9]{0,9}/) ||
+    configuredCode.toLong() <= previewCode || configuredCode.toLong() > 2100000000L ||
+    !(configuredName ==~ /(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})/))) {
+    throw new GradleException('MAXFUN release version and a version code above the preview version are required')
+}
 
 android {
     namespace = "uz.maxfun.market"
@@ -15,8 +32,8 @@ android {
         }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (staffBuild ? 4 : 10)
-        versionName (staffBuild ? "1.0.3" : "1.0.9")
+        versionCode (requireReleaseSigning ? configuredCode.toInteger() : previewCode)
+        versionName (requireReleaseSigning ? configuredName : previewName)
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -24,8 +41,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (releaseSigningReady) {
+                storeFile file(releaseSigning['MAXFUN_KEYSTORE_PATH'])
+                storePassword releaseSigning['MAXFUN_STORE_PASSWORD']
+                keyAlias releaseSigning['MAXFUN_KEY_ALIAS']
+                keyPassword releaseSigning['MAXFUN_KEY_PASSWORD']
+            }
+        }
+    }
     buildTypes {
         release {
+            debuggable false
+            if (releaseSigningReady) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

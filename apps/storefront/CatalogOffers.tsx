@@ -23,6 +23,10 @@ export function CatalogOffersSections({lang,onSelect}:{lang:Lang;onSelect:(name:
   load();const timer=setInterval(()=>{if(document.visibilityState==='visible')load()},60000);
   return()=>{live=false;clearInterval(timer)};
  },[revision]);
+ if(data&&!failed&&!data.promotions?.length&&!data.bundles?.length)return <section className="mf-offer-empty" aria-labelledby="mf-offer-empty-title">
+  <svg aria-hidden="true" width="38" height="38" viewBox="0 0 40 40"><path fill="#ec7743" d="M6 18h28v13a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3Z"/><rect x="4" y="13" width="32" height="8" rx="3" fill="#f8ad59"/><path d="M18 13h4v21h-4z" fill="#ffdfab"/><path d="M20 14c-11 0-12-8-7-8 3 0 5 4 7 8Zm0 0c11 0 12-8 7-8-3 0-5 4-7 8Z" stroke="#9f4830" strokeWidth="2" fill="none" strokeLinecap="round"/></svg>
+  <div><h2 id="mf-offer-empty-title">{t('Aksiyalar va to‘plamlar','Акции и подборки','Offers and collections')}</h2><p>{t('Hozircha faol taklif yo‘q.','Пока нет активных предложений.','No active offers yet.')}</p></div>
+ </section>;
  return <div className="mf-offers-home">
   {failed&&<button type="button" onClick={()=>R(n=>n+1)}>{t('Aksiyalarni qayta yuklash','Обновить акции','Retry loading offers')}</button>}
   <section aria-labelledby="mf-promotions"><h2 id="mf-promotions">{t('Aksiyalar','Акции','Offers')}</h2>

@@ -12,7 +12,7 @@ import {verifyInitData} from '../telegram.js';
 test('staff email-free appointments require owner, signed Telegram and active linked identity',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','012_staff_dispatch.sql','017_staff_telegram_auth.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','012_staff_dispatch.sql','017_staff_telegram_auth.sql','040_employee_click_verification.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  const owner=randomUUID(),member=randomUUID();
