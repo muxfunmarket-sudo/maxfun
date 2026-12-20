@@ -10,7 +10,7 @@ import {issueDriverQr,mountDriverQr,resolveDriverQr} from '../driver-qr.js';
 
 test('staff taxi QR is opaque, expires, and only resolves for an approved eligible driver',async t=>{
  const db=new PGlite();
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','013_driver_qr.sql','026_customer_paid_taxi.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','013_driver_qr.sql','026_customer_paid_taxi.sql','033_driver_offer_events.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  t.after(()=>db.close());

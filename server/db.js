@@ -1,10 +1,20 @@
 import fs from 'node:fs/promises';
 import pg from 'pg';
+import {backupBefore031} from './backup-before-031.js';
 
 export async function openDatabase() {
   let db;
   if (process.env.DATABASE_URL) {
-    const pool = new pg.Pool({connectionString:process.env.DATABASE_URL});
+    const pool = new pg.Pool({
+      connectionString:process.env.DATABASE_URL,
+      max:10,
+      idleTimeoutMillis:30_000,
+      connectionTimeoutMillis:5_000,
+      statement_timeout:30_000,
+    });
+    // pg removes an errored idle client. A listener keeps that event from crashing
+    // the process, without printing connection details or query parameters.
+    pool.on('error',()=>console.error(JSON.stringify({event:'pg_pool_idle_error'})));
     db = {query:pool.query.bind(pool), close:()=>pool.end(), async transaction(work) {
       const client=await pool.connect();
       let broken;
@@ -21,6 +31,10 @@ export async function openDatabase() {
     db=new PGlite(process.env.MAXFUN_TEST_DB || '.runtime/postgres');
   }
   try {
+    if(process.env.DATABASE_URL && process.env.NODE_ENV==='production'){
+      const backup=await backupBefore031(db);
+      if(backup)console.log(JSON.stringify(backup));
+    }
     await db.transaction(async tx=>{
       await tx.query('SELECT pg_advisory_xact_lock(610042)');
       await tx.query('CREATE TABLE IF NOT EXISTS migrations (id text PRIMARY KEY)');

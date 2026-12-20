@@ -21,6 +21,10 @@ export function CheckoutPayment({locale,delivery,choices,value,onChange}:{
   ?t('Tanlash uchun Telegram bot orqali do‘konni oching.','Чтобы выбрать, откройте магазин через Telegram-бот.','Open the store through the Telegram bot to use this method.')
   :choices?t('Hozircha mavjud emas. Naqd to‘lovni tanlashingiz mumkin.','Пока недоступно. Можно оплатить наличными.','Not available yet. You can pay in cash.')
   :t('Mavjudligi tekshirilmoqda.','Проверяем доступность.','Checking availability.');
+ if(!choices?.click)return <div className="mf-only-payment"><span className="mf-choice-icon"><ShopIcon name="cash"/></span>
+  <div><strong>{t('Olganda naqd to‘lash','Наличными при получении','Cash on receipt')}</strong>
+  {choices?.click_reason==='telegram_required'&&<small>{t('CLICK uchun do‘konni Telegram botidan oching.','Для CLICK откройте магазин через Telegram-бота.','Open the store through the Telegram bot to use CLICK.')}</small>}</div>
+ </div>;
  return <fieldset className="mf-checkout-step">
   <legend><span className="mf-step-index">3</span>{t('To‘lov usuli','Способ оплаты','Payment method')}</legend>
   <CheckoutChoice group="paymentMethod" id="cash" icon="cash" title={t('Olganda naqd to‘lash','Наличными при получении','Cash on receipt')}

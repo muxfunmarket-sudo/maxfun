@@ -78,3 +78,9 @@ button:not(:disabled):focus-visible,input:focus-visible,select:focus-visible{out
 .staff-order-actions button{min-height:48px;flex:1 1 130px}
 .staff-order-actions .staff-order-secondary{background:#fff5ef;color:#743624;border:1px solid #e8c5b5}
 .staff-order-actions .staff-order-primary{background:#ff7f32;color:#2d2019}
+
+/* Substitution decisions remain legible and easy to tap on narrow phones. */
+.order-proposal{min-width:0;overflow-wrap:anywhere}
+.order-proposal :is(button,input,select){min-height:44px;max-width:100%}
+.order-proposal .proposal-actions{display:flex;flex-wrap:wrap;gap:8px}
+main[data-resolved-theme=dark] .order-proposal{background:#29201c;color:#fff3e9;border-color:#695044}

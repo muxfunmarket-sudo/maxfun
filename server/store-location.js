@@ -9,3 +9,8 @@ export function getStoreLocation(env=process.env){
  return {address,lat:Number(lat),lng:Number(lng),
   mapUrl:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat+','+lng)};
 }
+
+export function getStorePhone(env=process.env){
+ const phone=String(env.STORE_PHONE||'').trim().replace(/[ ()-]/g,'');
+ return /^\+[1-9]\d{7,14}$/.test(phone)?phone:null;
+}

@@ -33,7 +33,8 @@ import javax.crypto.spec.GCMParameterSpec;
 
 @CapacitorPlugin(name="MaxfunDevice", permissions={
     @Permission(alias="notifications", strings={Manifest.permission.POST_NOTIFICATIONS}),
-    @Permission(alias="location", strings={Manifest.permission.ACCESS_COARSE_LOCATION})
+    @Permission(alias="location", strings={Manifest.permission.ACCESS_COARSE_LOCATION}),
+    @Permission(alias="preciseLocation", strings={Manifest.permission.ACCESS_FINE_LOCATION})
 })
 public class MaxfunDevicePlugin extends Plugin {
     private static final String KEY = "maxfun-session-v1";
@@ -91,9 +92,17 @@ public class MaxfunDevicePlugin extends Plugin {
         try { getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(raw))); call.resolve(); }
         catch (Exception ignored) { call.reject("telegram_not_available"); }
     }
+    private boolean isDebuggable() {
+        return (getContext().getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
     @PluginMethod public void openApkUpdate(PluginCall call) {
         String raw = call.getString("url");
-        if (raw == null || !raw.matches("https://github\\.com/muxfunmarket-sudo/maxfun/releases/download/maxfun-android-preview-[a-f0-9]{9}/MAXFUN-v[0-9]+\\.[0-9]+\\.[0-9]+\\.apk")) {
+        String prefix = "https://github\\.com/muxfunmarket-sudo/maxfun/releases/download/";
+        String part = "(?:0|[1-9][0-9]{0,5})";
+        String preview = prefix + "maxfun-android-preview-[a-f0-9]{9}/MAXFUN-v1\\.0\\." + part + "\\.apk";
+        String stable = prefix + "maxfun-android-release-v(" + part + "\\." + part + "\\." + part + ")/MAXFUN-v\\1\\.apk";
+        if (!"uz.maxfun.market".equals(getContext().getPackageName())
+                || raw == null || !raw.matches(isDebuggable() ? preview : stable)) {
             call.reject("invalid_update_url"); return;
         }
         try { getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(raw))); call.resolve(); }
@@ -102,6 +111,7 @@ public class MaxfunDevicePlugin extends Plugin {
     @SuppressWarnings("deprecation")
     @PluginMethod public void getSignerFingerprint(PluginCall call) {
         JSObject result = new JSObject();
+        result.put("debuggable", isDebuggable());
         try {
             PackageManager manager = getContext().getPackageManager();
             String app = getContext().getPackageName();
@@ -123,18 +133,24 @@ public class MaxfunDevicePlugin extends Plugin {
     }
     private final Handler locationHandler = new Handler(Looper.getMainLooper());
     private Runnable finishLocation;
+    private Runnable cancelLocation;
     private LocationListener activeLocationListener;
+    private static final String[] LOCATION_PERMISSIONS = {"location", "preciseLocation"};
+
+    private boolean canLocate() {
+        return getPermissionState("location") == PermissionState.GRANTED || getPermissionState("preciseLocation") == PermissionState.GRANTED;
+    }
 
     @PluginMethod public void getForegroundLocation(PluginCall call) {
-        if (getPermissionState("location") == PermissionState.GRANTED) {
+        if (canLocate()) {
             locationPermissionResult(call);
         } else {
-            requestPermissionForAlias("location", call, "locationPermissionResult");
+            requestPermissionForAliases(LOCATION_PERMISSIONS, call, "locationPermissionResult");
         }
     }
 
     @PermissionCallback private void locationPermissionResult(PluginCall call) {
-        if (getPermissionState("location") != PermissionState.GRANTED) {
+        if (!canLocate()) {
             call.reject("location_permission_denied");
             return;
         }
@@ -143,27 +159,31 @@ public class MaxfunDevicePlugin extends Plugin {
 
     @SuppressWarnings("MissingPermission")
     private void locateOnce(PluginCall call) {
-        if (finishLocation != null) finishLocation.run();
+        if (cancelLocation != null) cancelLocation.run();
         if (!getActivity().getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) { call.reject("location_unavailable"); return; }
         LocationManager manager = getContext().getSystemService(LocationManager.class);
         if (manager == null) { call.reject("location_unavailable"); return; }
+        boolean precise = getPermissionState("preciseLocation") == PermissionState.GRANTED;
+        android.location.Location[] best = {null};
         LocationListener listener = new LocationListener() {
             @Override public void onLocationChanged(android.location.Location point) {
                 if (activeLocationListener != this) return;
-                cleanUpLocation(manager, this);
-                JSObject result = new JSObject();
-                result.put("lat", point.getLatitude());
-                result.put("lng", point.getLongitude());
-                call.resolve(result);
+                if (best[0] == null || (point.hasAccuracy() && (!best[0].hasAccuracy() || point.getAccuracy() < best[0].getAccuracy()))) best[0] = point;
+                if (!precise || (point.hasAccuracy() && point.getAccuracy() <= 100f)) {
+                    cleanUpLocation(manager, this);
+                    resolveLocation(call, point);
+                }
             }
             @Override public void onProviderEnabled(String provider) {}
             @Override public void onProviderDisabled(String provider) {}
             @Override public void onStatusChanged(String provider, int status, android.os.Bundle extras) {}
         };
         try {
-            // Network and fused providers can work with approximate foreground permission.
+            // Continue with approximate permission after the user declines precise permission.
             boolean requested = false;
-            for (String provider : new String[]{"fused", LocationManager.NETWORK_PROVIDER}) {
+            String[] providers = precise ? new String[]{LocationManager.GPS_PROVIDER, "fused", LocationManager.NETWORK_PROVIDER}
+                                         : new String[]{"fused", LocationManager.NETWORK_PROVIDER};
+            for (String provider : providers) {
                 if (!manager.isProviderEnabled(provider)) continue;
                 try {
                     manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper());
@@ -172,9 +192,14 @@ public class MaxfunDevicePlugin extends Plugin {
             }
             if (!requested) { call.reject("location_unavailable"); return; }
             activeLocationListener = listener;
-            finishLocation = () -> {
+            cancelLocation = () -> {
                 cleanUpLocation(manager, listener);
                 call.reject("location_unavailable");
+            };
+            finishLocation = () -> {
+                cleanUpLocation(manager, listener);
+                if (best[0] == null) call.reject("location_unavailable");
+                else resolveLocation(call, best[0]);
             };
             locationHandler.postDelayed(finishLocation, 10000L);
         } catch (RuntimeException ignored) {
@@ -183,21 +208,30 @@ public class MaxfunDevicePlugin extends Plugin {
         }
     }
 
+    private static void resolveLocation(PluginCall call, android.location.Location point) {
+        JSObject result = new JSObject();
+        result.put("lat", point.getLatitude());
+        result.put("lng", point.getLongitude());
+        if (point.hasAccuracy() && Float.isFinite(point.getAccuracy())) result.put("accuracy_m", point.getAccuracy());
+        call.resolve(result);
+    }
+
     private void cleanUpLocation(LocationManager manager, LocationListener listener) {
         if (finishLocation != null) locationHandler.removeCallbacks(finishLocation);
         finishLocation = null;
+        cancelLocation = null;
         activeLocationListener = null;
         try { manager.removeUpdates(listener); } catch (RuntimeException ignored) {}
     }
 
     @Override protected void handleOnPause() {
-        if (finishLocation != null) finishLocation.run();
+        if (cancelLocation != null) cancelLocation.run();
         super.handleOnPause();
     }
 
     @PluginMethod public void getOptionalPermissionStates(PluginCall call) {
         JSObject data = new JSObject();
-        data.put("location", getPermissionState("location").toString());
+        data.put("location", canLocate() ? PermissionState.GRANTED.toString() : getPermissionState("location").toString());
         data.put("notifications", Build.VERSION.SDK_INT < 33 ? "system_default" : getPermissionState("notifications").toString());
         call.resolve(data);
     }
@@ -208,12 +242,18 @@ public class MaxfunDevicePlugin extends Plugin {
         if (kind.equals("notifications") && Build.VERSION.SDK_INT < 33) {
             JSObject data = new JSObject(); data.put("state", "system_default"); call.resolve(data); return;
         }
+        if (kind.equals("location")) {
+            if (canLocate()) optionalResult(call);
+            else requestPermissionForAliases(LOCATION_PERMISSIONS, call, "optionalResult");
+            return;
+        }
         if (getPermissionState(kind) == PermissionState.GRANTED) { optionalResult(call); return; }
         requestPermissionForAlias(kind, call, "optionalResult");
     }
     @PermissionCallback private void optionalResult(PluginCall call) {
         JSObject result = new JSObject();
-        result.put("state", getPermissionState(call.getString("kind", "")).toString());
+        String kind = call.getString("kind", "");
+        result.put("state", kind.equals("location") && canLocate() ? PermissionState.GRANTED.toString() : getPermissionState(kind).toString());
         call.resolve(result);
     }
 }

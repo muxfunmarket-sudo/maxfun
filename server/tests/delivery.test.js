@@ -10,7 +10,7 @@ import {cancelDelivery,deliveryQuote,driverAccept,driverAdvance,driverFeed,drive
 test('delivery protects address, assigns one approved taxi and records completion once',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','026_customer_paid_taxi.sql','030_text_only_delivery_pickup.sql']){
+ for(const file of ['001_core.sql','002_telegram.sql','003_staff_payments.sql','005_android_link.sql','010_delivery.sql','012_staff_dispatch.sql','026_customer_paid_taxi.sql','030_text_only_delivery_pickup.sql','031_delivery_accuracy.sql','033_driver_offer_events.sql','034_driver_telegram_username.sql','039_driver_cash_entries.sql']){
   await db.exec(await readFile(new URL('../../database/migrations/'+file,import.meta.url),'utf8'));
  }
  await db.exec(`INSERT INTO telegram_customers(id,phone) VALUES (100,'+998000000001'),(101,'+998000000002'),(102,NULL);
@@ -27,7 +27,7 @@ test('delivery protects address, assigns one approved taxi and records completio
  const req=(path,body,role='owner')=>fetch(`http://127.0.0.1:${server.address().port}${path}`,{headers:{'x-test-role':role,'content-type':'application/json'},...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})});
  const shipping=shippingSchema.parse({mode:'delivery',address:'Synthetic test address',lat:40,lng:71});
  assert.equal(shippingSchema.safeParse({mode:'delivery',lat:40}).success,false);
- assert.equal(shippingSchema.safeParse({mode:'delivery',address:' '}).success,false);
+ await assert.rejects(deliveryQuote(db,shippingSchema.parse({mode:'delivery',address:' '})),{code:'address_required'});
  assert.deepEqual(await (await req('/delivery/options')).json(),{enabled:false,fee:0,customer_pays_taxi:true});
  const oldStarter=process.env.DELIVERY_REQUESTS_STARTER_ADDRESS;
  t.after(()=>{if(oldStarter===undefined)delete process.env.DELIVERY_REQUESTS_STARTER_ADDRESS;else process.env.DELIVERY_REQUESTS_STARTER_ADDRESS=oldStarter});

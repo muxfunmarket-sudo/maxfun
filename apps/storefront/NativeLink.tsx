@@ -1,7 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {App} from '@capacitor/app';
-import {device,request as api,saveNativeSession} from './native';
+import {device,native,request as api,saveNativeSession} from './native';
 import './native-link.css';
+import {openTelegramLocationSettings,requestLocationPermission,telegramLocationState} from './location';
 
 type Pair={code:string,proof:string,confirmation:string,url:string};
 export function NativeLink({ru,locale,onLinked,staff=false}:{ru:boolean,locale?:'uz'|'ru'|'en',onLinked:(phone:string,displayName?:string|null)=>void,staff?:boolean}){
@@ -62,55 +63,69 @@ export function NativeLink({ru,locale,onLinked,staff=false}:{ru:boolean,locale?:
 }
 
 type PermissionKind='notifications'|'location';
-type PermissionMap=Record<PermissionKind,string>;
-const kinds:PermissionKind[]=['notifications','location'];
-const handled='maxfun.permissions.prompt.v2';
-const isMissing=(state:string)=>state!=='granted'&&state!=='system_default';
-export function OptionalPermissions({ru,locale}:{ru:boolean,locale?:'uz'|'ru'|'en'}){
- const t=(a:string,b:string,c?:string)=>locale==='en'?c||a:ru?b:a;
+const seenKey=(kind:PermissionKind)=>'maxfun.permission.'+(native?'android':'telegram')+'.'+kind+'.v1';
+const handled=(kind:PermissionKind)=>{try{return localStorage.getItem(seenKey(kind))==='1'||(native&&localStorage.getItem('maxfun.permissions.prompt.v2')==='1')}catch{return false}};
+const remember=(kind:PermissionKind)=>{try{localStorage.setItem(seenKey(kind),'1')}catch{/* Storage is optional. */}};
+const isMissing=(state:string)=>!['granted','system_default','unavailable'].includes(state);
+export function OptionalPermissions({ru,locale,deliveryEnabled}:{ru:boolean,locale?:'uz'|'ru'|'en',deliveryEnabled:boolean|null}){
+ const t=(a:string,b:string,c:string)=>locale==='en'?c:ru?b:a;
  const modal=useRef<HTMLDialogElement>(null);
- const [missing,M]=useState<PermissionKind[]>([]);
- const [busy,B]=useState<PermissionKind|null>(null);
+ const [kind,K]=useState<PermissionKind|null>(null);
+ const [busy,B]=useState(false);
  const [status,S]=useState('');
- const [started,markStarted]=useState(false);
- const [hidden,H]=useState(()=>localStorage.getItem(handled)==='1');
- function close(){localStorage.setItem(handled,'1');H(true);modal.current?.close()}
+ const [hidden,H]=useState(false);
+ function close(){
+  if(kind)remember(kind);
+  // "Not now" closes onboarding once. Location can still be retried at checkout.
+  remember('location');if(native)remember('notifications');
+  H(true);modal.current?.close();
+ }
  useEffect(()=>{
-  if(hidden)return;
+  if(hidden||kind||deliveryEnabled===null||!deliveryEnabled&&!native)return;
   let active=true;
-  void device.getOptionalPermissionStates().then((states:PermissionMap)=>{if(active)M(kinds.filter(kind=>isMissing(states[kind])))}).catch(()=>{});
+  if(native)void device.getOptionalPermissionStates().then(states=>{
+   if(!active)return;
+   if(deliveryEnabled&&!handled('location')&&isMissing(states.location))K('location');
+   else if(!handled('notifications')&&isMissing(states.notifications))K('notifications');
+  }).catch(()=>{});
+  else if(!handled('location'))void telegramLocationState().then(state=>{if(active&&isMissing(state))K('location')});
   return()=>{active=false};
- },[hidden]);
- const visible=!hidden&&missing.length>0;
+ },[deliveryEnabled,hidden,kind]);
  useEffect(()=>{
   const dialog=modal.current;
-  if(!visible||!dialog||dialog.open)return;
-  markStarted(true);
+  if(!kind||hidden||!dialog||dialog.open)return;
   if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');
- },[visible]);
- async function ask(kind:PermissionKind){
-  if(busy)return;B(kind);S('');
+ },[kind,hidden]);
+ async function ask(){
+  if(!kind||busy)return;B(true);S('');
   try{
-   const {state}=await device.requestOptional({kind});
-   M(list=>list.filter(item=>item!==kind));
-   if(isMissing(state))S(t('Ruxsatsiz ham xarid qilishingiz mumkin.','Можно продолжить покупки без разрешения.',"You can shop without this permission."));
-  }catch{
-   M(list=>list.filter(item=>item!==kind));
-   S(t('Ruxsat so‘ralmadi. Istasangiz, Android sozlamalaridan o‘zgartiring.','Не удалось запросить разрешение. При желании измените его в настройках Android.',"The permission could not be requested. You can change it in Android settings."));
-  }finally{B(null)}
+   const state=kind==='location'?await requestLocationPermission():(await device.requestOptional({kind})).state;
+   remember(kind);
+   if(isMissing(state)){S('denied');return}
+   if(kind==='location'&&native&&!handled('notifications')){
+    const states=await device.getOptionalPermissionStates();
+    if(isMissing(states.notifications)){K('notifications');return}
+   }
+   close();
+  }catch(error){S(error instanceof Error&&error.message==='telegram_location_denied'?'telegram-denied':'denied');remember(kind)}
+  finally{B(false)}
  }
- // Once both choices have been handled, keep feedback and a clear finish button visible.
- if(hidden||(!visible&&!started))return null;
- return <dialog ref={modal} className="native-permissions" aria-labelledby="native-permissions-title"
+ if(hidden||!kind)return null;
+ const location=kind==='location';
+ return <dialog ref={modal} className="native-permissions mf-permission-card" aria-labelledby="native-permissions-title"
   onCancel={e=>{e.preventDefault();close()}}>
- <p className="native-entry-eyebrow">MAXFUN · ANDROID</p>
- <h2 id="native-permissions-title">{t('Ixtiyoriy ruxsatlar','Необязательные разрешения',"Optional permissions")}</h2>
- <p>{t('Ruxsat bermasangiz ham buyurtma bera olasiz.','Можно оформить заказ и без этих разрешений.',"You can order without granting these permissions.")}</p>
- {missing.includes('location')&&<button disabled={busy!==null} onClick={()=>void ask('location')}>{t('Joylashuvga ruxsat berish','Разрешить геолокацию',"Allow location")}</button>}
- {missing.includes('location')&&<small>{t('Faqat yetkazish manzilini belgilashda ishlatiladi.','Только для выбора адреса доставки.',"Used only to set the delivery address.")}</small>}
- {missing.includes('notifications')&&<button disabled={busy!==null} onClick={()=>void ask('notifications')}>{t('Bildirishnomalarga ruxsat berish','Разрешить уведомления',"Allow notifications")}</button>}
- {missing.includes('notifications')&&<small>{t('Android push xabarlari hali ulanmagan. Buyurtma xabarlari Telegram orqali keladi.','Push-уведомления Android ещё не подключены. Сообщения о заказах приходят в Telegram.',"Android push is not connected yet. Order messages arrive in Telegram.")}</small>}
- {status&&<p role="status">{status}</p>}
- <button className="native-permissions-later" autoFocus onClick={close}>{missing.length?t('Hozir emas','Не сейчас',"Not now"):t('Davom etish','Продолжить',"Continue")}</button>
+  <div className="mf-permission-art" aria-hidden="true"><span><svg viewBox="0 0 32 32" fill="none">
+   {location?<><path d="M25 13c0 7-9 14-9 14s-9-7-9-14a9 9 0 0 1 18 0Z" fill="currentColor"/><circle cx="16" cy="13" r="3" fill="#fff"/></>:<><path d="M8 14a8 8 0 0 1 16 0c0 6 4 7 4 9H4c0-2 4-3 4-9Z" fill="currentColor"/><path d="M13 26a3 3 0 0 0 6 0" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></>}
+  </svg></span><i></i><img src="/maxfun-mark.svg" alt=""/></div>
+  <div className="mf-permission-body">
+   <p className="native-entry-eyebrow">MAXFUN · {location?t('YETKAZISH','ДОСТАВКА','DELIVERY'):t('XABARLAR','УВЕДОМЛЕНИЯ','NOTICES')}</p>
+   <h2 id="native-permissions-title">{location?t('Yetkazish manzilini belgilang','Укажите адрес доставки','Set a delivery location'):t('Bildirishnomalar','Уведомления','Notifications')}</h2>
+   <p>{location?t('Joylashuv taxi haydovchisiga buyurtmani qayerga olib borishni aniqlashda yordam beradi. Manzilni keyin qo‘lda ham yozishingiz mumkin.','Геолокация помогает водителю найти адрес доставки. Адрес также можно ввести вручную позже.','Location helps the driver find your delivery address. You can also enter it manually later.'):t('Android push hali ulanmagan. Buyurtma xabarlari Telegram orqali keladi.','Push-уведомления Android ещё не подключены. Статус заказа приходит через Telegram.','Android push is not connected yet. Order updates arrive in Telegram.')}</p>
+   {status&&<p className="mf-permission-note" role="status">{t('Ruxsat berilmasa ham xaridni davom ettirishingiz mumkin.','Можно продолжить покупки без разрешения.','You can keep shopping without granting permission.')}</p>}
+   <div className="mf-permission-actions">
+    <button type="button" className="native-permissions-later" onClick={close}>{status?t('Davom etish','Продолжить','Continue'):t('Keyinroq','Позже','Not now')}</button>
+    {status==='telegram-denied'?<button type="button" onClick={openTelegramLocationSettings}>{t('Sozlamalar','Настройки','Settings')}</button>:!status&&<button type="button" disabled={busy} onClick={()=>void ask()}>{busy?t('Kutilmoqda…','Подождите…','Waiting…'):location?t('Ruxsat berish','Разрешить','Allow'):t('Bildirishnomalarga ruxsat','Разрешить уведомления','Allow notifications')}</button>}
+   </div>
+  </div>
  </dialog>;
 }

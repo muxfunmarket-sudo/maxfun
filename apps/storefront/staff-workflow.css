@@ -47,7 +47,7 @@
 .payment-review-heading{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid #eedfd4;padding-bottom:8px}
 .payment-review-heading small,.payment-review-heading strong{display:block}
 .payment-receipt{margin:9px 0}
-.workflow-receipt-link{display:inline-flex;align-items:center;min-height:44px;padding:7px 11px;background:#fff1e3;color:#603213;border-radius:11px;border:1px solid #ecd7c5;font-weight:650}
+.payment-receipt-preview{display:block;max-width:100%;max-height:70vh;object-fit:contain;border-radius:11px;margin:9px auto 0}
 .payment-verify-fields{display:grid;gap:0 11px}
 .payment-reject{margin-top:14px;padding-top:6px;border-top:1px dashed #e3ccba}
 .workflow-danger{background:#fff0ea;color:#8b271f;border:1px solid #f1d1c5}
@@ -58,3 +58,18 @@
 @media(min-width:520px){.studio-fields,.variant-fields,.payment-verify-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .business-shell :is(.product-studio,.payment-review,.staff-employees) :is(input,select,button,summary){scroll-margin-block:78px 24px}
 @media(prefers-reduced-motion:reduce){.staff-tabs.staff-workflow button,.studio-submit,.workflow-secondary,.workflow-danger{transition:none;animation:none}}
+
+.append-variant summary{min-height:44px;align-content:center;overflow-wrap:anywhere}
+.append-variant form,.append-variant-search{margin-top:10px;min-width:0}
+.append-variant :is(h3,p,label,strong,small){overflow-wrap:anywhere}
+.append-variant button{min-height:44px}
+.append-variant-results{padding:0;list-style:none;display:grid;gap:8px}
+.append-variant-results button{width:100%;text-align:start;display:grid;gap:4px;white-space:normal}
+.append-variant-results small{font-weight:500}
+.append-variant-pages{display:flex;flex-wrap:wrap;gap:8px}
+.append-variant :is(input,video){max-width:100%;min-width:0}
+.append-variant video{height:auto}
+.staff-handoff{margin-top:12px;min-width:0;overflow-wrap:anywhere}
+.staff-handoff button,.staff-handoff select{min-height:44px;max-width:100%}
+.staff-handoff form{padding:10px}
+.staff-handoff form button{margin-inline-end:6px}

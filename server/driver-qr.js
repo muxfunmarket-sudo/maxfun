@@ -1,6 +1,6 @@
 import {createHash,randomBytes} from 'node:crypto';
 import {guardOrderStaff} from './staff-dispatch.js';
-import {canDispatchDelivery,paidDeliverySql} from './delivery.js';
+import {canDispatchDelivery,openOfferSql,paidDeliverySql} from './delivery.js';
 import QRCode from 'qrcode';
 import {z} from 'zod';
 
@@ -20,9 +20,9 @@ export async function issueDriverQr(db,orderId,botUsername,req){
   // Preserve the order/delivery lock acquisition order used by the normal taxi flow.
   const order=(await tx.query('SELECT status,payment_method,total FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
   if(!order)fail(404,'unknown_order');
-  const delivery=(await tx.query('SELECT order_id,status,customer_pays_taxi FROM deliveries WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
+  const delivery=(await tx.query('SELECT order_id,status,customer_pays_taxi,(offer_expires_at IS NOT NULL AND offer_expires_at<=now()) AS expired FROM deliveries WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
   if(!delivery)fail(404,'unknown_delivery');
-  if(order.status!=='ready'||!(await canDispatchDelivery(tx,order,delivery))||!activeStages.has(delivery.status))fail(409,'driver_qr_not_ready');
+  if(order.status!=='ready'||!(await canDispatchDelivery(tx,order,delivery))||(!activeStages.has(delivery.status)||(delivery.status==='offered'&&delivery.expired)))fail(409,'driver_qr_not_ready');
   if(req?.session?.employee_id)await guardOrderStaff(tx,id,req,'qr');
   const r=await tx.query(`INSERT INTO driver_qr_tickets(order_id,token_hash,expires_at)
    VALUES ($1,$2,CURRENT_TIMESTAMP+interval '3 minutes')
@@ -46,7 +46,7 @@ export async function resolveDriverQr(db,code,telegramId){
   JOIN delivery_drivers r ON r.telegram_id=$2 AND r.approved
   WHERE q.token_hash=$1 AND q.expires_at>CURRENT_TIMESTAMP
    AND o.status='ready' AND ${paidDeliverySql('o','d')}
-   AND (d.status='offered' OR (d.driver_id=r.telegram_id AND d.status IN ('assigned','picked_up','onroad')))`,[digest(code),id])).rows[0];
+   AND (${openOfferSql('d','r.telegram_id')} OR (d.driver_id=r.telegram_id AND d.status IN ('assigned','picked_up','onroad')))`,[digest(code),id])).rows[0];
  return r?.order_id??null;
 }
 

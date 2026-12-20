@@ -33,9 +33,15 @@ test('untaken orders and assigned navigation differ; address fallback retains no
  const card=taxiAssigned(order);
  const mapUrls=card.options.reply_markup.inline_keyboard.flat().flatMap(v=>v.url||[]);
  assert.equal(card.options.protect_content,true);
- assert.equal(mapUrls.length,3);
- assert.ok(mapUrls.some(v=>v.includes('origin=40.389754%2C71.477547&destination=40.441238%2C71.498726')));
- assert.ok(mapUrls.some(v=>v.includes('yandex.com')));
+ assert.equal(mapUrls.length,1);
+ assert.ok(mapUrls[0].includes('destination=40.389754%2C71.477547'));
+ assert.doesNotMatch(mapUrls[0],/71\.498726/);
+ assert.equal(card.options.reply_markup.inline_keyboard[0][0].callback_data,'taxi:pickup:'+orderId);
+ const next=taxiAssigned({...order,status:'picked_up'});
+ const nextUrls=next.options.reply_markup.inline_keyboard.flat().flatMap(v=>v.url||[]);
+ assert.equal(nextUrls.length,1);
+ assert.ok(nextUrls[0].includes('destination=40.441238%2C71.498726'));
+ assert.equal(next.options.reply_markup.inline_keyboard[0][0].callback_data,'taxi:onroad:'+orderId);
  assert.ok(card.text.includes(order.phone));
  const fallback=taxiAssigned({...order,lat:null,lng:null,store_lat:null,store_lng:null});
  assert.ok(fallback.text.includes(order.address));
@@ -46,7 +52,7 @@ test('ignore group interactions, require explicit registration, and keep losing 
  let reads=0,applications=0,claims=0;
  const h=harness({
   driverFeed:async()=>{reads++;return {driver:null};},
-  driverRegister:async(_db,id,name)=>{assert.equal(id,'22');assert.equal(name,'Synthetic Driver');applications++;return {approved:false};},
+  driverRegister:async(_db,id,name,username)=>{assert.equal(id,'22');assert.equal(name,'Synthetic Driver');assert.equal(username,'synthetic_driver');applications++;return {approved:false};},
   driverAccept:async()=>{claims++;throw Object.assign(Error(order.address),{status:409});},
  });
  await h.commands.get('driver')(h.context('group'));
@@ -56,7 +62,8 @@ test('ignore group interactions, require explicit registration, and keep losing 
  await h.commands.get('driver')(h.context());
  assert.equal(reads,1);
  assert.equal(applications,0);
- await h.callback(h.context(),'taxi:register');
+ const applicant=h.context();applicant.from.username='synthetic_driver';
+ await h.callback(applicant,'taxi:register');
  await h.callback(h.context(),'taxi:accept:'+orderId);
  assert.equal(applications,1);
  assert.equal(claims,1);
@@ -84,4 +91,28 @@ test('direct taxi records clearly separate a driver fare from cash goods or veri
  const prepaid=taxiAssigned({...direct,payment_method:'click',collect_amount:0});
  assert.match(prepaid.text,/Mahsulot uchun pul olmang/);
  assert.doesNotMatch(prepaid.text,/57\s000|0 so‘m/);
+});
+
+test('private callback edits the current action card and removes private data on delivery',async()=>{
+ const h=harness();
+ const edits=[];
+ const ctx=h.context();ctx.callbackQuery={message:{chat:{id:22},has_protected_content:true}};
+ ctx.editMessageText=async(...args)=>edits.push(args);
+ await h.callback(ctx,'taxi:accept:'+orderId);
+ await h.callback(ctx,'taxi:delivered:'+orderId);
+ assert.equal(edits.length,2);
+ assert.match(edits[0][0],/Synthetic destination/);
+ assert.doesNotMatch(edits[1][0],/Synthetic destination|Synthetic Customer/);
+ assert.deepEqual(edits[1][1].reply_markup.inline_keyboard,[]);
+ assert.equal(h.replies.length,0);
+});
+
+test('old unprotected offer is never edited into a customer address card',async()=>{
+ const h=harness();
+ const ctx=h.context();ctx.callbackQuery={message:{chat:{id:22}}};
+ let edits=0;ctx.editMessageText=async()=>edits++;
+ await h.callback(ctx,'taxi:accept:'+orderId);
+ assert.equal(edits,0);
+ assert.match(h.replies[0][0],/Synthetic destination/);
+ assert.equal(h.replies[0][1].protect_content,true);
 });

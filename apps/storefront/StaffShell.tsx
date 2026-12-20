@@ -16,8 +16,8 @@ export function StaffLogin({t,busy,checking,isNative,nativeLink,run,onLogin,bot}
   <div className="staff-workflow-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 9h16l-1.4 11H5.4L4 9Zm4 0V7a4 4 0 1 1 8 0v2"/></svg></div>
   <small>{t('FAQAT DO‘KON JAMOASI UCHUN','ТОЛЬКО ДЛЯ КОМАНДЫ МАГАЗИНА')}</small>
   <h2>{t('Telegram orqali kiring','Войдите через Telegram')}</h2>
-  <p>{t('MAXFUN botida /start bosing va “MAXFUN Business paneli”ni oching. Sizga egasi ruxsat bergan bo‘lsa, login va parol kerak emas.','Нажмите /start в боте MAXFUN и откройте «Панель MAXFUN Business». Если владелец дал вам доступ, логин и пароль не нужны.')}</p>
-  {bot&&<a className="staff-primary-link" href={'https://t.me/'+bot} target="_blank" rel="noopener noreferrer">{t('MAXFUN botini ochish','Открыть бот MAXFUN')}</a>}
+  <p>{t('Xodimlar botida /start bosing va «Mahsulotlar va boshqaruv»ni oching. Sizga egasi ruxsat bergan bo‘lsa, login va parol kerak emas.','Нажмите /start в боте сотрудников и откройте «Товары и управление». Если владелец дал вам доступ, логин и пароль не нужны.')}</p>
+  {bot&&<a className="staff-primary-link" href={'https://t.me/'+bot} target="_blank" rel="noopener noreferrer">{t('Botni ochish','Открыть бот')}</a>}
   <details className="staff-emergency"><summary>{t('Ega uchun zaxira kirish','Резервный вход владельца')}</summary>
    <form onSubmit={e=>{e.preventDefault();if(signingIn)return;const key=password;P('');perform('login',()=>onLogin(user.trim(),key))}}>
     <label>{t('Login','Логин')}<input required disabled={signingIn} autoComplete="username" autoCapitalize="none" spellCheck={false} value={user} onChange={e=>U(e.target.value)}/></label>

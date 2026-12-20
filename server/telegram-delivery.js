@@ -30,35 +30,38 @@ export function taxiOffer(offer,ru=false){
   text:msg(ru,'🚕 MAXFUN · Yangi yetkazish','🚕 MAXFUN · Новая доставка')+' '+ref(offer.order_id)+'\n'+
    (offer.customer_pays_taxi?msg(ru,'Taxi haqini mijoz sizga alohida to‘laydi.','Клиент оплатит поездку вам отдельно.'):msg(ru,'Yetkazish haqi: ','Стоимость доставки: ')+amount(ru,offer.fee))+'\n'+
    msg(ru,'Manzil faqat buyurtma sizga biriktirilgach ko‘rinadi.','Адрес откроется только назначенному водителю.'),
-  options:keyboard([[action(msg(ru,'Qabul qilish','Принять заказ'),'taxi:accept:'+offer.order_id)]])
+  options:{...keyboard([[action(msg(ru,'Qabul qilish','Принять заказ'),'taxi:accept:'+offer.order_id)]]),protect_content:true}
  };
 }
 
 export function taxiAssigned(order,ru=false){
  const pickup=coord(order.store_lat,order.store_lng),destination=coord(order.lat,order.lng);
  const rows=[];
- if(pickup)rows.push([link(msg(ru,'Do‘kon xaritasi','Магазин на карте'),'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(pickup))]);
- if(destination){
-  if(pickup)rows.push([
-   link('Google Maps','https://www.google.com/maps/dir/?api=1&origin='+encodeURIComponent(pickup)+'&destination='+encodeURIComponent(destination)+'&travelmode=driving'),
-   link('Yandex Maps','https://yandex.com/maps/?rtext='+encodeURIComponent(pickup+'~'+destination)+'&rtt=auto'),
-  ]);
-  else rows.push([link(msg(ru,'Mijoz xaritasi','Адрес клиента на карте'),'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(destination))]);
- }
  const next={
   assigned:['pickup',msg(ru,'Do‘kondan oldim','Забрал из магазина')],
   picked_up:['onroad',msg(ru,'Yo‘lga chiqdim','Выехал к клиенту')],
   onroad:['delivered',msg(ru,'Yetkazdim','Доставил')],
  }[order.status];
  if(next)rows.push([action(next[1],'taxi:'+next[0]+':'+order.order_id)]);
+ // One route for the driver's current stage. Coordinates, never free-form customer
+ // addresses, belong in map URLs; a driver can use the written address otherwise.
+ const outgoing=order.status==='picked_up'||order.status==='onroad';
+ const point=outgoing?destination:pickup;
+ if(next&&point)rows.push([link(
+  outgoing?msg(ru,'Mijozga yo‘l ochish','Маршрут к клиенту'):msg(ru,'Do‘konga yo‘l ochish','Маршрут к магазину'),
+  'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(point)+'&travelmode=driving'
+ )]);
  const live=deliveryLiveButtons(order,ru);if(live)rows.push(live);
  const text=[
   '🚕 MAXFUN '+ref(order.order_id)+' · '+statusLabel(ru,order.status),
-  msg(ru,'Do‘kon: ','Магазин: ')+(tidy(order.store_address)||pickup||'—'),
-  msg(ru,'Mijoz manzili: ','Адрес клиента: ')+(tidy(order.address)||destination||'—'),
+  '',
+  msg(ru,'1. Do‘kondan olish: ','1. Забрать в магазине: ')+(tidy(order.store_address)||pickup||'—'),
+  msg(ru,'2. Mijozga olib borish: ','2. Доставить клиенту: ')+(tidy(order.address)||destination||'—'),
  ];
+ if(destination&&Number.isFinite(order.accuracy_m))text.push('GPS: ±'+Math.ceil(order.accuracy_m)+' m');
  if(tidy(order.name))text.push(msg(ru,'Mijoz: ','Клиент: ')+tidy(order.name,100));
  if(tidy(order.phone))text.push(msg(ru,'Telefon: ','Телефон: ')+tidy(order.phone,30));
+ text.push('');
  if(order.customer_pays_taxi){
   if(order.payment_method==='click')text.push(msg(ru,'Mahsulotlar CLICK orqali to‘langan. Mahsulot uchun pul olmang.','Товары оплачены через CLICK. Не берите за них оплату.'));
   else text.push(msg(ru,'Do‘kon uchun olinadigan mahsulot puli: ','За товары к получению для магазина: ')+amount(ru,order.collect_amount));
@@ -86,7 +89,7 @@ export function mountTelegramDelivery(bot,db,backend={driverRegister,driverFeed,
   catch(error){return ctx.reply(driverError(ru,error));}
  };
  const show=safe(async(ctx,id,ru)=>{
-  const {driver,offers=[],assigned=[]}=await backend.driverFeed(db,id);
+  const {driver,offers=[],assigned=[]}=await backend.driverFeed(db,id,ctx.from.username??null);
   if(!driver)return ctx.reply(
    msg(ru,'Haydovchi sifatida ariza yuborishdan oldin /phone orqali o‘z raqamingizni tasdiqlang. Arizani do‘kon egasi ko‘rib chiqadi.','Подтвердите свой номер через /phone перед подачей заявки. Заявку рассмотрит владелец магазина.'),
    keyboard([[action(msg(ru,'Haydovchilikka ariza yuborish','Подать заявку водителя'),'taxi:register')]]));
@@ -106,7 +109,7 @@ export function mountTelegramDelivery(bot,db,backend={driverRegister,driverFeed,
  bot.action('taxi:register',safe(async(ctx,id,ru)=>{
   await safeAck(ctx);
   const name=tidy([ctx.from.first_name,ctx.from.last_name].filter(Boolean).join(' '),80)||msg(ru,'Haydovchi','Водитель');
-  const driver=await backend.driverRegister(db,id,name);
+  const driver=await backend.driverRegister(db,id,name,ctx.from.username??null);
   if(driver.approved)return show(ctx);
   return ctx.reply(msg(ru,'Ariza do‘kon egasiga yuborildi. Tasdiqdan keyin shu botda buyurtmalar ko‘rinadi.','Заявка передана владельцу. После одобрения здесь появятся заказы.'));
  }));
@@ -115,8 +118,17 @@ export function mountTelegramDelivery(bot,db,backend={driverRegister,driverFeed,
   const operation=ctx.match[1].toLowerCase(),orderId=ctx.match[2];
   if(!uuid.test(orderId))return ctx.reply(driverError(ru,{status:404}));
   const row=operation==='accept'?await backend.driverAccept(db,id,orderId):await backend.driverAdvance(db,id,orderId,operation);
-  if(row.status==='delivered')return ctx.reply('🚕 MAXFUN '+ref(row.order_id)+' · '+statusLabel(ru,row.status));
-  const card=taxiAssigned(row,ru);
+  const card=row.status==='delivered'
+   ?{text:'🚕 MAXFUN '+ref(row.order_id)+' · '+statusLabel(ru,row.status),options:{...keyboard([]),protect_content:true}}
+   :taxiAssigned(row,ru);
+  // Reuse the private message where possible. When a client or stale callback
+  // does not permit an edit, sending a new protected card is the fallback.
+  const original=ctx.callbackQuery?.message;
+  if(original?.chat?.id===ctx.chat.id&&original.has_protected_content===true&&typeof ctx.editMessageText==='function'){
+   try{return await ctx.editMessageText(card.text,{reply_markup:card.options.reply_markup});}
+   catch(error){if(String(error?.response?.description??'').includes('message is not modified'))return;}
+  }
+  // The original teaser is protected too; fallback always explicitly protects the card.
   return ctx.reply(card.text,card.options);
  }));
  return {notifyOffer:async(orderId,approvedTelegramIds,offer)=>{

@@ -1,9 +1,11 @@
 # CLICK o‘tkazmasini qo‘lda tekshirish
 
-1. Operator do‘kondagi mahsulotlar va yakuniy summani tekshiradi. MAXFUN Business ichida **Qoldiq va summani tasdiqlash** tugmasini bosadi. Summa o‘zgargan bo‘lsa tasdiqlamang. Ushbu versiyada yangi narx bilan buyurtmani qayta rasmiylashtirish kerak.
-2. Xaridor **Buyurtmalar** bo‘limini yangilaydi. Tasdiqlangandan keyin do‘kon ko‘rsatmasi va summa ko‘rinadi. O‘tkazmadan keyin JPEG, PNG yoki WebP chekni tanlab yuboradi. Eng katta hajm 1 MiB.
-3. Kassir **Yangilash** tugmasini bosadi va **To‘lovlarni tekshirish** bo‘limida chekni ochadi. Do‘konning bank yoki CLICK hisobida haqiqiy tushumni, summani va operatsiya raqamini alohida tekshiradi.
-4. Tushum aniqlansa kassir hisobdagi aniq summa va raqamni kiritadi, tasdiqlash katagini belgilaydi va **To‘lovni tasdiqlash** tugmasini bosadi. Faqat rasm yuborilishi buyurtmani to‘langan holatga o‘tkazmaydi.
-5. Tushum aniqlanmasa sabab yozib chekni rad eting. Xaridor sababni ko‘rib, boshqa chekni yuborishi mumkin. Bir xil chek yoki operatsiya raqamini takror ishlatish bloklanadi.
+CLICK bu yerda avtomatik to‘lov integratsiyasi emas. `CLICK_INSTRUCTIONS` va yopiq chek saqlash joyi sozlanmagan bo‘lsa usul o‘chiq turishi kutiladi. Sinovda haqiqiy pul yubormang.
 
-Sinovda haqiqiy pul yubormang. Bu qo‘lda tekshirish jarayoni. Rasmiy CLICK API va qaytarimlar hali ulanmagan. Buyurtma bo‘yicha tushum tekshirilayotganda uni bekor qilish yoki tayyor deb belgilash cheklangan.
+1. Buyurtmani olgan xodim mahsulotlar va yakuniy summani tekshiradi, so‘ng MAXFUN Business ichida **Tovarlar va summani tasdiqlash** tugmasini bosadi. Summa yoki mahsulot o‘zgarsa, mijoz roziligisiz tasdiqlamang. Taxi haqini mijoz haydovchiga alohida to‘laydi; bu to‘lov MAXFUN jamiga kirmaydi.
+2. Xaridor **Buyurtmalarim** bo‘limida ko‘rsatma va summani ko‘radi. O‘tkazmadan so‘ng JPEG, PNG yoki WebP chek yuboradi. Eng katta hajm 1 MiB. `CLICK_REQUIRE_TELEGRAM=1` bo‘lsa, CLICK buyurtmasini yuborish uchun Telegram orqali bog‘langan seans kerak.
+3. Ega yoki to‘lovni tekshirish huquqiga ega kassir **Yangilash** tugmasini bosadi va **To‘lovlarni tekshirish** bo‘limida **Chekni ochish**ni tanlaydi. Chek o‘sha sahifada ochiladi; linkni hech kimga yubormang. Bank yoki CLICK hisobidagi haqiqiy tushum, summa va operatsiya raqamini mustaqil tekshiring.
+4. Tushum aniqlansa, hisobdagi aniq summa va raqamni kiriting, tasdiqlash katagini belgilang va **To‘lovni tasdiqlash** tugmasini bosing. Rasmning o‘zi buyurtmani to‘langan deb belgilamaydi.
+5. Tushum aniqlanmasa, sabab yozib chekni rad eting. Xaridor boshqa chek yuborishi mumkin. Aynan bir xil qayta ishlangan chek yoki operatsiya raqami takror ishlatilsa, tizim uni bloklaydi.
+
+Xodim zaxirani tekshirish, chekni kutish yoki chek rad etilgan bosqichda to‘lanmagan buyurtmani bekor qilishi mumkin. Chek tekshiruvda bo‘lsa, bekordan oldin haqiqatda pul tushmaganini mustaqil tekshiring va shundan keyingina chekni rad eting. Tasdiqlangan to‘lovli buyurtmaga ushbu bekor amali qo‘llanmaydi. Rasmiy CLICK API va qaytarim jarayoni hali ulanmagan.
