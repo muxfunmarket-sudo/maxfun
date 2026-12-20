@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import pg from 'pg';
+import {backupBefore031} from './backup-before-031.js';
 
 export async function openDatabase() {
   let db;
@@ -30,6 +31,10 @@ export async function openDatabase() {
     db=new PGlite(process.env.MAXFUN_TEST_DB || '.runtime/postgres');
   }
   try {
+    if(process.env.DATABASE_URL && process.env.NODE_ENV==='production'){
+      const backup=await backupBefore031(db);
+      if(backup)console.log(JSON.stringify(backup));
+    }
     await db.transaction(async tx=>{
       await tx.query('SELECT pg_advisory_xact_lock(610042)');
       await tx.query('CREATE TABLE IF NOT EXISTS migrations (id text PRIMARY KEY)');
