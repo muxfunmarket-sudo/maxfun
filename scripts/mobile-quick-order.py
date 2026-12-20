@@ -17,8 +17,14 @@ url=f'http://127.0.0.1:{server.server_port}'
 
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=os.environ.get('MAXFUN_CHROMIUM') or None,args=['--no-sandbox'])
-    def scenario(mode,width=320,scheme='light'):
+    labels={
+        'uz':('Savatga','Savat','Ism','Telefon','Buyurtma berish','Buyurtma yuborildi','Taxi orqali yetkazish','Manzil va mo‘ljal'),
+        'ru':('В корзину','Корзина','Имя','Телефон','Оформить заказ','Заказ отправлен','Доставка на такси','Адрес и ориентир'),
+        'en':('Add to cart','Cart','Name','Phone','Place order','Order sent','Taxi delivery','Address and landmark')
+    }
+    def scenario(mode,width=320,scheme='light',language='uz'):
         page=browser.new_page(viewport={'width':width,'height':780},color_scheme=scheme)
+        page.add_init_script(f"localStorage.lang='{language}'")
         requests,data=[],{"price":3500,"records":{}}
         def route_handler(route):
             path=route.request.url.split('/api/v1/')[1].split('?')[0]
@@ -26,6 +32,10 @@ with sync_playwright() as pw:
             if path=='orders' and method=='POST':
                 body=route.request.post_data_json
                 requests.append(body)
+                assert body['quoted_prices']==[{'id':ITEM,'price':data['price']}]
+                if mode=='click-disabled' and body['payment_method']=='click':
+                    route.fulfill(status=409,json={'error':'click_unavailable'})
+                    return
                 if mode=='price' and data['price']==3500:
                     data['price']=4200
                     route.fulfill(status=409,json={"error":"price_changed"})
@@ -47,15 +57,15 @@ with sync_playwright() as pw:
                 return
             fixed={
                 "products":[PRODUCT],"orders":[{"id":ORDER,"status":"new","total":data['price']}] if data['records'] else [],
-                "auth/profile":{"connected":False},"payment-options":{"cash":True,"click":False},
+                "auth/profile":{"connected":False},"payment-options":{"cash":True,"click":mode=='click-disabled'},
                 "delivery/options":{"enabled":True,"fee":0,"customer_pays_taxi":True},
                 "offers":{"promotions":[],"bundles":[]},"store/contact":{"name":"Oken Market"}
             }
             route.fulfill(json=fixed.get(path,{"ok":True}))
         page.route('**/api/v1/**',route_handler)
         page.goto(url)
-        page.get_by_role('button',name='Savatga',exact=True).click()
-        page.get_by_role('button',name='Savat · 1',exact=True).click()
+        page.get_by_role('button',name=labels[language][0],exact=True).click()
+        page.get_by_role('button',name=labels[language][1]+' · 1',exact=True).click()
         return page,requests,data
     def contact(page):
         page.get_by_label("Ism",exact=True).fill("Test mijoz")
@@ -100,6 +110,38 @@ with sync_playwright() as pw:
     assert len(req)==2 and req[0]==req[1] and len(data['records'])==1
     assert three.evaluate("sessionStorage.getItem('maxfun.pendingCheckout.v1')") is None
     print('PASS: unknown response + browser reload preserve exact payload/key; retry returns a single ID')
+
+    four,req,data=scenario('click-disabled')
+    contact(four)
+    four.get_by_role('radio',name='CLICK orqali o‘tkazma').check()
+    place(four)
+    expect(four.get_by_text('CLICK hozir ishlamayapti.',exact=False)).to_be_visible()
+    expect(four.get_by_label('Telefon',exact=True)).to_be_editable()
+    assert len(req)==1 and not data['records']
+    place(four)
+    expect(four.locator('.mf-order-receipt')).to_be_visible()
+    assert [r['payment_method'] for r in req]==['click','cash'] and req[0]['key']!=req[1]['key']
+    print('PASS: unavailable CLICK unlocks the cart, cash requires a new tap')
+
+    for lang,(_,_,name,phone,cta,sent,taxi,address) in labels.items():
+        for width in (320,360):
+            for scheme in ('light','dark'):
+                page,req,data=scenario('matrix',width,scheme,lang)
+                if scheme=='dark':
+                    page.get_by_role('radio',name=taxi,exact=True).check()
+                    page.get_by_label(address,exact=True).fill('Synthetic street 5')
+                page.get_by_label(name,exact=True).fill('QA')
+                page.get_by_label(phone,exact=True).fill('+998000000000')
+                action=page.get_by_role('button',name=cta,exact=True)
+                expect(action).to_be_enabled()
+                assert action.bounding_box()['height']>=48
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),(lang,width,scheme)
+                action.click()
+                expect(page.get_by_text(sent+' · #6d9b981d',exact=True)).to_be_visible()
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                assert len(req)==1 and req[0]['shipping']['mode']==('delivery' if scheme=='dark' else 'pickup')
+                page.close()
+    print('PASS: 12 checkout combinations across uz/ru/en, 320/360 px, light/pickup and dark/taxi')
     browser.close()
 
 server.shutdown()

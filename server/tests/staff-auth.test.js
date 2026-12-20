@@ -70,6 +70,7 @@ test('staff email-free appointments require owner, signed Telegram and active li
  const employee=await req('telegram',{initData:sign(101)});
  assert.deepEqual(await employee.json(),{role:'employee'});
  assert.match(employee.headers.get('set-cookie'),/HttpOnly/);
+ assert.match(employee.headers.get('set-cookie'),/^maxfun_staff=/);
  assert.equal((await req('android',{})).status,401);
  assert.equal((await req('android',{},randomBytes(32).toString('hex'))).status,401);
  const staff=await (await req('android',{},bearer)).json();

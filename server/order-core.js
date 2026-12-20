@@ -10,6 +10,9 @@ const line=z.object({id:z.uuid(),quantity:z.number().int().min(1).max(999)}).str
 export const cartSchema=z.array(line).min(1).max(100).refine(xs=>new Set(xs.map(x=>x.id.toLowerCase())).size===xs.length);
 export const orderSchema=z.object({
  key:z.uuid(),name:z.string().trim().min(1).max(100),phone:z.string().regex(/^\+998\d{9}$/),
+ // Older installed clients only provide a total. New clients also protect
+ // against price changes that happen to cancel each other out.
+ quoted_prices:z.array(z.object({id:z.uuid(),price:z.number().int().nonnegative()}).strict()).min(1).max(100).optional(),
  items:cartSchema,payment_method:z.enum(['cash','click']).optional(),shipping:shippingSchema.optional(),total:z.number().int().nonnegative()
 }).strict();
 
@@ -32,6 +35,23 @@ export async function calculateOrder(db,items,shipping){
  return dispatch?{...base,delivery_fee:dispatch.fee,customer_pays_taxi:true,total:base.total+dispatch.fee}:base;
 }
 
+// The request key alone never grants access. Only the checkout session or
+// a verified session of that same Telegram account may resolve a request.
+async function previousOrder(db,actor,telegram,key){
+ const result=telegram==null
+  ?await db.query('SELECT id,total,status,fingerprint FROM orders WHERE customer=$1 AND request_key=$2',[actor,key])
+  :await db.query(`SELECT o.id,o.total,o.status,o.fingerprint FROM orders o JOIN sessions s ON s.digest=o.customer
+     WHERE NOT s.staff AND s.telegram_id=$1 AND o.request_key=$2 ORDER BY o.created,o.id LIMIT 1`,[telegram,key]);
+ return result.rows[0];
+}
+
+export async function checkoutStatus(db,actor,session,input){
+ if(session.staff)fail(403,'forbidden');
+ const {key}=z.object({key:z.uuid()}).strict().parse(input);
+ const prior=await previousOrder(db,actor,session.telegram_id,key);
+ return {order:prior?{id:prior.id,total:Number(prior.total),status:prior.status}:null};
+}
+
 export async function placeOrder(db,actor,input){
  const data=orderSchema.parse(input);
  const fingerprint=createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -41,10 +61,7 @@ export async function placeOrder(db,actor,input){
   const telegram=owner.telegram_id;
   // Different session rows of the same verified Telegram account can submit concurrently.
   if(telegram!=null)await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('maxfun-order-account:'||$1,0))",[String(telegram)]);
-  const prior=(await (telegram==null
-   ?tx.query('SELECT id,total,status,fingerprint FROM orders WHERE customer=$1 AND request_key=$2',[actor,data.key])
-   :tx.query(`SELECT o.id,o.total,o.status,o.fingerprint FROM orders o JOIN sessions s ON s.digest=o.customer
-      WHERE NOT s.staff AND s.telegram_id=$1 AND o.request_key=$2 ORDER BY o.created,o.id LIMIT 1`,[telegram,data.key]))).rows[0];
+  const prior=await previousOrder(tx,actor,telegram,data.key);
   if(prior){
    if(prior.fingerprint!==fingerprint)fail(409,'key_conflict');
    return {id:prior.id,total:Number(prior.total),status:prior.status,created:false};
@@ -53,9 +70,17 @@ export async function placeOrder(db,actor,input){
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('maxfun-order-phone:'||$1,0))",[data.phone]);
   const active=(await tx.query("SELECT 1 FROM orders WHERE status='new' AND (customer=$1 OR phone=$2) LIMIT 3",[actor,data.phone])).rows;
   if(active.length>=3)fail(429,'open_order_limit');
-  if(data.payment_method==='click'&&!clickEnabled())fail(503,'click_unavailable');
+  if(data.payment_method==='click'){
+   if(process.env.CLICK_REQUIRE_TELEGRAM==='1'&&telegram==null)fail(403,'click_login_required');
+   if(!clickEnabled())fail(409,'click_unavailable');
+  }
   const shipping=await deliveryQuote(tx,data.shipping);
   const base=await goods(tx,data.items,true);
+  if(data.quoted_prices){
+   const prices=new Map(data.quoted_prices.map(item=>[item.id.toLowerCase(),item.price]));
+   if(prices.size!==base.lines.length||prices.size!==data.quoted_prices.length||
+    base.lines.some(line=>prices.get(line.id)!==line.price))fail(409,'price_changed');
+  }
   const total=base.total+(shipping?.fee??0);
   if(total!==data.total)fail(409,'price_changed');
   if(data.payment_method==='click'&&total>MAX_CLICK_AMOUNT)fail(400,'click_total_limit');

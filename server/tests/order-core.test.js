@@ -66,7 +66,9 @@ test('quote and checkout batch 100 cart lines, retain snapshots, and replay once
  assert.equal(direct.total,15000);
  const click=await placeOrder(db,actor,{...other,key:randomUUID(),payment_method:'click',shipping});
  const snapshot=(await db.query('SELECT o.delivery_fee,p.status,p.amount,p.destination,d.customer_pays_taxi FROM orders o JOIN payments p ON p.order_id=o.id JOIN deliveries d ON d.order_id=o.id WHERE o.id=$1',[click.id])).rows[0];
- assert.deepEqual(snapshot,{delivery_fee:0,status:'awaiting_stock',amount:15000,destination:null,customer_pays_taxi:true});
+ // The pg driver returns SQL BIGINT as text and PGlite uses numbers for
+ // small values. Compare the exact integer without a lossy global parser.
+ assert.deepEqual({...snapshot,amount:BigInt(snapshot.amount)},{delivery_fee:0,status:'awaiting_stock',amount:15000n,destination:null,customer_pays_taxi:true});
  // The quote stress edges below are a separate purchase, not a fourth open request.
  await db.query("UPDATE orders SET status='collected' WHERE id=$1",[order.id]);
  const large={...body,key:randomUUID(),items:[{id:items[0].id,quantity:999}],total:99_900_000_000};

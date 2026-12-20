@@ -5,7 +5,7 @@ import {effectivePriceSql,mountPublicCatalogOffers,mountStaffCatalogOffers} from
 import {mountStaffDispatch,guardOrderStaff} from './staff-dispatch.js';
 import {mountDriverQr} from './driver-qr.js';
 import {mountDeliveryLive} from './delivery-live.js';
-import {calculateOrder,placeOrder} from './order-core.js';
+import {calculateOrder,checkoutStatus,placeOrder} from './order-core.js';
 import {getDeliveries,mountDeliveryPublic,mountDeliveryStaff,cancelDelivery} from './delivery.js';
 import {mountStaffAuth} from './staff-auth.js';
 import {mountStaffApkUpload} from './staff-apk.js';
@@ -48,7 +48,16 @@ app.get('/ready',async(_,res)=>{await db.query('SELECT 1');res.json({ok:true})})
 const api=express.Router();app.use('/api/v1',api);
 api.use(async(req,res,next)=>{
  const bearer=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization||'')?.[1];
- const token=bearer||/\bmaxfun=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
+ // The storefront and Business can share one browser. Resolve the intended
+ // session by route, including the staff-only actions on the payment URL.
+ const cookies=req.headers.cookie||'';
+ const customer=/(?:^|;\s*)maxfun=([a-f0-9]{64})(?:;|$)/.exec(cookies)?.[1];
+ const staff=/(?:^|;\s*)maxfun_staff=([a-f0-9]{64})(?:;|$)/.exec(cookies)?.[1];
+ const business=/^\/staff(?:\/|$)/i.test(req.path)||/^\/orders\/[^/]+\/payment\/(?:confirm-stock|verify|reject)\/?$/i.test(req.path);
+ // Older Business clients had only maxfun. The database role and permission
+ // checks still apply, including when the new cookie has expired or was revoked.
+ req.sessionCookie=business&&staff?'maxfun_staff':'maxfun';
+ const token=bearer||(business&&staff?staff:customer);
  req.actor=token?hash(token):null;
  req.session=req.actor?(await db.query('SELECT s.staff,s.telegram_id,s.employee_id,e.role,e.can_verify_payments,s.android_client FROM sessions s LEFT JOIN employees e ON e.id=s.employee_id WHERE s.digest=$1 AND s.expires>now() AND s.android_client=$2 AND (NOT s.staff OR e.active)',[req.actor,!!bearer])).rows[0]:null;
  next();
@@ -56,7 +65,7 @@ api.use(async(req,res,next)=>{
 async function session(res,staff,telegramId=null,employeeId=null){
  const token=randomBytes(32).toString('hex');
  await db.query("INSERT INTO sessions(digest,staff,expires,telegram_id,employee_id) VALUES ($1,$2,now()+ interval '7 days',$3,$4)",[hash(token),staff,telegramId,employeeId]);
- res.cookie('maxfun',token,{httpOnly:true,secure:prod,sameSite:'strict',maxAge:604800000,path:'/'});
+ res.cookie(staff?'maxfun_staff':'maxfun',token,{httpOnly:true,secure:prod,sameSite:'strict',maxAge:604800000,path:'/'});
 }
 const telegram=mountTelegram(api,db,session);
 mountStaffAuth(api,db,session,verifyInitData);
@@ -70,7 +79,10 @@ api.get('/store/contact',(_req,res)=>{
  const phone=getStorePhone();
  res.json({name:'Oken Market',...(phone?{phone}:{}),...(address?{address}:{}),...(mapUrl?{mapUrl}:{})});
 });
-api.post('/session',requestLimit(25,req=>!req.session&&req.ip),async(req,res)=>{if(!req.session)await session(res,false);res.json({ok:true})});
+api.post('/session',requestLimit(25,req=>(!req.session||req.session.staff)&&req.ip),async(req,res)=>{
+ if(!req.session||req.session.staff)await session(res,false);
+ res.json({ok:true});
+});
 const staffIpLimit=requestLimit(30,req=>req.ip);
 const staffLoginLimit=requestLimit(10,req=>req.ip+'|'+String(req.body?.username??'').slice(0,40).toLowerCase());
 mountStaffLogin(api,db,session,(req,res,next)=>staffIpLimit(req,res,()=>staffLoginLimit(req,res,next)));
@@ -91,7 +103,11 @@ api.get('/products',async(req,res)=>{
 });
 api.use((req,res,next)=>{if(!req.session)fail(401,'session_required');next()});
 api.use('/staff',(req,res,next)=>{if(!req.session.staff)fail(403,'forbidden');next()});
-api.post('/logout',async(req,res)=>{await db.query('UPDATE sessions SET expires=now() WHERE digest=$1',[req.actor]);res.clearCookie('maxfun',{path:'/'});res.json({ok:true})});
+api.post(['/logout','/staff/logout'],async(req,res)=>{
+ await db.query('UPDATE sessions SET expires=now() WHERE digest=$1',[req.actor]);
+ if(!req.session.android_client)res.clearCookie(req.sessionCookie,{path:'/'});
+ res.json({ok:true});
+});
 api.use('/staff/catalog',(req,res,next)=>{permit(req,(req.method==='POST'&&/^\/(products|groups\/[a-f0-9-]+\/variants)\/?$/i.test(req.path)||req.method==='GET'&&/^\/groups\/?$/i.test(req.path))?'catalog.create':'catalog');next()});
 api.use('/staff/orders',(req,res,next)=>{permit(req,'orders');next()});
 mountEmployees(api,db);
@@ -107,8 +123,10 @@ mountStaffDispatch(api,db);
 mountDriverQr(api,db,()=>telegram?.getBotUsername?.());
 mountDeliveryLive(api,db);
 api.post('/checkout/quote',async(req,res)=>res.json(await calculateOrder(db,req.body.items,req.body.shipping)));
+api.post('/checkout/status',requestLimit(30,req=>req.actor),async(req,res)=>{
+ res.json(await checkoutStatus(db,req.actor,req.session,req.body));
+});
 api.post('/orders',requestLimit(60,req=>req.ip),requestLimit(15,req=>req.actor),async(req,res)=>{
- if(req.body?.payment_method==='click'&&process.env.CLICK_REQUIRE_TELEGRAM==='1'&&!req.session.telegram_id)fail(403,'click_login_required');
  const {created,...order}=await placeOrder(db,req.actor,req.body);
  if(created&&telegram?.notifyNewOrder)void Promise.resolve(telegram.notifyNewOrder(order.id)).catch(()=>{});
  res.json(order);
@@ -121,7 +139,18 @@ async function withProposals(rows,staff=false){
   return {...o,proposal:proposals.get(o.id)??null,delivery:delivery&&o.address_hidden?{...delivery,address:null,lat:null,lng:null}:delivery};
  });
 }
-api.get('/orders',async(req,res)=>{if(req.session.staff)fail(403,'forbidden');res.json(await withProposals((await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,p.status AS payment_status,p.rejection, CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE telegram_id=$2) ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id])).rows));});
+api.get('/orders',async(req,res)=>{
+ if(req.session.staff)fail(403,'forbidden');
+ const {rows}=await db.query(`SELECT o.id,o.total,o.status,o.created,o.payment_method,
+  p.status AS payment_status,p.rejection,
+  CASE WHEN o.status<>'cancelled' AND p.status IN ('awaiting_receipt','rejected') THEN p.destination END AS instructions,
+  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'quantity',i.quantity,'price',i.price)
+   ORDER BY i.name,i.product_id) FROM order_items i WHERE i.order_id=o.id) AS items
+  FROM orders o LEFT JOIN payments p ON p.order_id=o.id
+  WHERE o.customer=$1 OR o.customer IN (SELECT digest FROM sessions WHERE NOT staff AND telegram_id=$2)
+  ORDER BY o.created DESC LIMIT 50`,[req.actor,req.session.telegram_id]);
+ res.json(await withProposals(rows));
+});
 api.get('/staff/orders',async(req,res)=>res.json(await withProposals((await db.query(`SELECT o.id,o.name,
  CASE WHEN access.customer_details THEN o.phone END AS phone,NOT access.customer_details AS address_hidden,o.total,o.status,o.payment_method,o.claimed_by,
  CASE WHEN access.customer_details AND o.status IN ('new','accepted','ready') THEN o.claimed_at::text END AS handoff_revision,

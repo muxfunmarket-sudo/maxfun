@@ -36,3 +36,26 @@ Xaridorga o‘rinbosar taklifi va CLICK to‘lovi uchun summa tasdiqlanganda sha
 - Birinchi jonli tekshiruv: faqat ega rozi bo‘lganda, bitta «SINOV» buyurtmasi va bitta xodim telefoniga xabar. Pul olinmaydi, taxi chaqirilmaydi. Haqiqiy taxi topshiruvini alohida kelishish kerak; faqat tayinlangan haydovchi maxfiy manzilni oladi. Ruxsatsiz jonli buyurtma, to‘lov yoki reklama yo‘q.
 - Mini App asosiy. APK faqat qo‘shimcha: bir xil paket ID + doimiy imzo + yuqoriroq versionCode. Android o‘rnatuvchisi tasdiqlanadi. Eski debug imzosi mos kelmasa yangi relizga o‘tishda bir martalik qayta o‘rnatish. Qurilmada A ustiga B sinovidan oldin release tarqatilmaydi. [Rasmiy Android talablari](https://developer.android.com/google/play/app-updates).
 - Keyin: real chegirma, ixtiyoriy opt-in, xavfsiz takror buyurtma. Murakkab bonus, batching, dinamik va'da, ommaviy reklamani yuklamang. Server commit xatolari, takror yuborish, xabar kechikishi va birinchi xodim olguncha vaqtni o‘lchang. Analitikaga telefon, ism, manzil yoki chek kiritmang.
+
+## Telefon orqali qayta kirish va buyurtmani tekshirish
+
+- Xaridor va MAXFUN Business bitta brauzerda alohida seanslardan foydalanadi. Business’dan chiqish xaridorning savatini va xarid tarixiga kirishini saqlaydi. Xodim vakolati bekor qilinganda keyingi yangilashda navbat va chek ma’lumotlari ekrandan olinadi.
+- Tarmoq uzilganda oynani yangilash avvalgi so‘rovni bir xil kalit bilan tekshirishga imkon beradi. Mini App to‘liq yopilganda saqlangan kalit va savatdagi mahsulot raqamlari hamda miqdorlar yordamida ilova avval buyurtma holatini so‘raydi. Bu tekshiruv buyurtma yaratmaydi. Xaridorning ismi, telefoni va manzili doimiy xotiraga yozilmaydi.
+- Qayta ochganda o‘sha Telegram hisobi yoki o‘sha brauzer seansi kerak. Agar brauzer ma’lumotlari o‘chirilgan bo‘lsa, yangi so‘rov yuborishdan oldin «Buyurtmalarim» va do‘kon orqali tekshiring.
+- «Buyurtmalarim» ichida «Mahsulotlar»ni bosing. Har bir mahsulotning buyurtmadagi narxi va soni ko‘rinadi. «Yana savatga qo‘shish» mahsulotlarni savatga qo‘shadi. Hozirgi narxlar va mavjudlik tekshiriladi. «Buyurtma berish»ni bosganda do‘kon yangi buyurtmani oladi.
+- Yangi Mini App har bir mahsulot narxini server bilan solishtiradi. Ikkita narx o‘zgarib, jami bir xil qolganida ham yangilangan narxlarni xaridor tasdiqlashi kerak. Eski APK yuboradigan umumiy summa bilan ishlash saqlandi.
+- Egaga guruhdagi botning administrator holati ko‘rsatiladi. Navbatni yangilash uzilsa ogohlantirish chiqadi. Tarmoq qaytganda va ilovani qayta ochganda navbat yangilanadi. Telegram guruhidan mustaqil ravishda Business orqali buyurtmani ko‘rish mumkin.
+
+## 20-dekabr sinovlari
+
+| Tekshiruv | Natija |
+| --- | --- |
+| Bitta telefonda ikki seans | Eski kodda panelga kirish 403 xatosini qaytardi. Yangi kodda egasi tovarni tasdiqladi, mijoz chekni yubordi va xodim chiqqanda xaridor hisobida qoldi. |
+| Buyurtma saqlangach internet va oyna yopilishi | Alohida sinov serverida javob ataylab uzildi. Birinchi holat tekshiruvi ham uzildi. Qayta tekshirilganda bitta raqam saqlandi. |
+| UZ, RU va EN | 320 va 360 px, ikki mavzuda 12 ta xarid sinovi o‘tdi. Taxi, olib ketish, CLICK o‘chirilishi va ixtiyoriy joylashuv tekshirildi. |
+| PostgreSQL 18 | Sinov bazasida 030 dan 043 gacha o‘tish ikki ulanish bilan bajarildi. Taqqoslangan katalog, arxiv, buyurtma, tarkib va to‘lov yozuvlari saqlandi. PostgreSQL katta butun sonni matn qilib qaytargan holat uchun test qiymatni butun son sifatida tekshiradi. |
+| Sinov chegarasi | Sinov ma’lumotlari ishlatildi. Jonli xaridorlarga xabar, haqiqiy o‘tkazma, taxi chaqirish va doimiy imzoli APK tarqatish bu tekshiruvlarga kirmaydi. |
+
+### Yangilash oldidan
+
+Railway’da ishlayotgan versiya raqamini qayd eting va egasi roziligi bilan PostgreSQL zaxirasini tekshiring. Ishlayotgan xizmatga ulangan `codex/maxfun` tarmog‘ini yangilagach, Railway natijasi `SUCCESS` bo‘lishi, `/ready`, ikkala botning webhook holati va do‘kon katalogi tekshirilishi kerak. CLICK rekvizitlari sozlanmaguncha faqat naqd to‘lov ishlaydi. Do‘konning tasdiqlangan narxlari bilan sotuvga ochilgan mahsulotlargina xarid qilinadi.

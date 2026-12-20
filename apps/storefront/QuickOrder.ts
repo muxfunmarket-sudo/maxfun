@@ -2,10 +2,29 @@ import type {Shipping} from './DeliveryFields';
 
 export type OrderLine={id:string;quantity:number};
 export type QuickOrderPayload={items:OrderLine[];total:number;name:string;phone:string;payment_method:'cash'|'click';shipping:Shipping};
-export type PendingQuickOrder=QuickOrderPayload&{key:string};
+export type PendingQuickOrder=QuickOrderPayload&{key:string;quoted_prices?:{id:string;price:number}[]};
 export type CheckoutQuote={total:number;lines:{id:string;quantity:number;price:number}[]};
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const pendingKey='maxfun.pendingCheckout.v1';
+const attemptKey='maxfun.checkoutAttempt.v1';
+export type CheckoutAttempt=Pick<PendingQuickOrder,'key'|'items'>;
+
+// The Mini App may lose its entire tab after the backend commits. Keep only
+// the request ID and basket quantities across opens. Never store contact,
+// address, location or payment details outside the current tab.
+export function readCheckoutAttempt():CheckoutAttempt|null{
+ try{
+  const attempt=JSON.parse(localStorage.getItem(attemptKey)||'null');
+  if(!attempt||!uuid.test(attempt.key)||!Array.isArray(attempt.items)||!attempt.items.length||
+   attempt.items.length>100||!attempt.items.every((line:OrderLine)=>line&&uuid.test(line.id)&&
+   Number.isInteger(line.quantity)&&line.quantity>0&&line.quantity<=999))return null;
+  return attempt;
+ }catch{return null}
+}
+
+export function clearCheckoutAttempt(key:string){
+ try{if(readCheckoutAttempt()?.key===key)localStorage.removeItem(attemptKey)}catch{}
+}
 
 export function normalizeCheckoutPhone(value:string){
  const compact=value.trim().replace(/[ ()-]/g,'');
@@ -59,7 +78,11 @@ export function restorePendingQuickOrder():PendingQuickOrder|null{
 export function rememberPendingQuickOrder(pending:PendingQuickOrder|null){
  // Save an in-flight request for page reloads inside this tab; never persist PII in localStorage.
  try{if(pending)sessionStorage.setItem(pendingKey,JSON.stringify(pending));else sessionStorage.removeItem(pendingKey)}catch{}
+ if(pending)try{
+  const items=pending.items.map(({id,quantity})=>({id,quantity}));
+  localStorage.setItem(attemptKey,JSON.stringify({key:pending.key,items}));
+ }catch{}
 }
 
 // Only server decisions that follow idempotency replay can prove this request made no order.
-export const definitelyRejectedOrder=(code:string)=>['price_changed','product_unavailable','delivery_unavailable','address_required','click_unavailable','click_total_limit','open_order_limit','invalid'].includes(code);
+export const definitelyRejectedOrder=(code:string)=>['price_changed','product_unavailable','delivery_unavailable','address_required','click_unavailable','click_login_required','click_total_limit','open_order_limit','invalid'].includes(code);

@@ -40,3 +40,7 @@ body:has(.business-shell[data-resolved-theme=dark]){background:#171417;color:#fb
 .staff-employees .staff-person{flex-wrap:wrap}
 .staff-employees .staff-person > div{flex:1 1 100%}
 .staff-employees .staff-person > button{flex:1 1 124px;margin:0;min-width:0;overflow-wrap:anywhere}
+
+.mf-group-warning,.mf-orders-stale{padding:10px 12px;margin:8px 0 12px;border-radius:12px;font-size:.9rem;line-height:1.45;background:#fff2e2;color:#713300}
+[data-resolved-theme=dark] :is(.mf-group-warning,.mf-orders-stale){background:#3b2a23;color:#ffcfab}
+.mf-orders-stale p{margin:0}

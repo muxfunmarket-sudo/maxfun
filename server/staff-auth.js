@@ -101,7 +101,7 @@ export function mountStaffAuth(api,db,_session,verifyInitData){
   if(!id)fail(401,'telegram_auth_failed');
   const {token,...access}=await issueStaffSession(db,id,false);
   const prod=process.env.NODE_ENV==='production';
-  res.cookie('maxfun',token,{httpOnly:true,secure:prod,sameSite:'strict',maxAge:604800000,path:'/'});
+  res.cookie('maxfun_staff',token,{httpOnly:true,secure:prod,sameSite:'strict',maxAge:604800000,path:'/'});
   res.json(access);
  });
  api.post('/auth/staff/android',async(req,res)=>{

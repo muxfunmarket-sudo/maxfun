@@ -42,6 +42,52 @@ test('audit regression: staff cancellation and private order details',async t=>{
  const image=await sharp({create:{width:12,height:12,channels:3,background:'orange'}}).png().toBuffer();
  const receipt=image.toString('base64');
  const payment=(id,action,body,actor=owner)=>req('orders/'+id+'/payment/'+action,{key:randomUUID(),...body},actor);
+ await t.test('a lost checkout response can be resolved read-only by its buyer after reopening Telegram',async()=>{
+  const first=await login('auth/telegram',{initData:signature(600001)});
+  const again=await login('auth/telegram',{initData:signature(600001)});
+  const other=await login('auth/telegram',{initData:signature(600002)});
+  const key=randomUUID();
+  const read=async cookie=>(await req('checkout/status',{key},cookie)).json();
+  assert.deepEqual(await read(first),{order:null});
+  const payload={name:'QA',phone:'+998000000066',key,items:[{id,quantity:1}],total:2500};
+  const placed=await (await req('orders',payload,first)).json();
+  assert.equal(placed.total,2500);
+  assert.deepEqual(await read(again),{order:placed});
+  assert.deepEqual(await read(other),{order:null});
+  assert.deepEqual(await read(buyer),{order:null});
+  assert.equal((await req('checkout/status',{key})).status,401);
+  assert.equal((await req('checkout/status',{key:'bad'},first)).status,400);
+  assert.equal((await req('orders',payload,again)).status,200);
+  assert.equal((await status(placed.id,owner)).status,200);
+  assert.deepEqual(await read(first),{order:{...placed,status:'cancelled'}});
+  const history=await (await req('orders',undefined,again)).json();
+  assert.equal(history.length,1);
+  assert.deepEqual(history[0].items,[{id,name:'Sinov non',quantity:1,price:2500}]);
+  assert.equal((await (await req('orders',undefined,other)).json()).length,0);
+ });
+ await t.test('one phone keeps the customer basket, staff actions and logout independent',async()=>{
+  const staff=await login('staff/login',{username:'owner',password:key});
+  const both=buyer+'; '+staff;
+  const reverse=staff+'; '+buyer;
+  for(const cookies of [both,reverse]){
+   assert.equal((await req('staff/orders',undefined,cookies)).status,200,'Business keeps the owner session');
+   assert.equal((await req('orders',undefined,cookies)).status,200,'shop keeps the buyer session');
+  }
+  const created=await req('orders',{name:'QA',phone:'+998000000051',key:randomUUID(),items:[{id,quantity:2}],total:5000,payment_method:'click'},both);
+  assert.equal(created.status,200);
+  const orderId=(await created.json()).id;
+  assert.equal((await payment(orderId,'confirm-stock',{amount:5000,confirmed:true},both)).status,200);
+  const own=await (await req('orders',undefined,reverse)).json();
+  assert.ok(own.some(o=>o.id===orderId&&o.payment_status==='awaiting_receipt'));
+  assert.equal((await req('orders',undefined,await login('session',{}))).status,200);
+  assert.equal((await payment(orderId,'receipt',{image:receipt},reverse)).status,200);
+  const out=await req('staff/logout',{},both);
+  assert.equal(out.status,200);
+  assert.match(out.headers.get('set-cookie'),/^maxfun_staff=;/);
+  assert.equal((await req('staff/orders',undefined,both)).status,401);
+  assert.equal((await req('orders',undefined,both)).status,200);
+  assert.equal((await req('staff/logout',{},buyer)).status,403);
+ });
  await t.test('A1: only unpaid, non-review orders can be cancelled',async()=>{
   for(const state of ['awaiting_stock','awaiting_receipt','rejected','review','verified']){
    const id=await order({payment_method:'click'});

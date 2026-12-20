@@ -93,7 +93,8 @@ with sync_playwright() as pw:
         assert response.ok
         assert response.headers.get("cache-control") == "no-store"
         request_headers = response.request.all_headers()
-        assert "maxfun=" in request_headers.get("cookie", "")
+        assert "maxfun_staff=" in request_headers.get("cookie", "")
+        assert "maxfun=" not in request_headers.get("cookie", "")
         assert "authorization" not in request_headers
         assert customer.request.get(response.url).status == 403
         image = operator.get_by_role("img", name="To‘lov cheki", exact=True)
@@ -389,4 +390,66 @@ with sync_playwright() as pw:
     buyer.get_by_role("button",name="Cart · 1").click()
     assert "1600UZS" in "".join(buyer.locator(".mf-cart-detail strong").inner_text().split()).replace(",","")
     print("PASS fixed four-tab dock, English/dark profile, store phone, owner offer and effective cart price")
+
+    # Simulate closing the entire Mini App after the local server accepted
+    # checkout but the response never reached the browser. All data is synthetic.
+    shared=browser.new_context(viewport={"width":320,"height":740},color_scheme="dark")
+    submissions=[]
+    def disconnect_after_save(route):
+        if route.request.method!="POST":
+            route.continue_()
+            return
+        response=route.fetch()
+        assert response.ok
+        submissions.append(response.json()["id"])
+        route.abort()
+    shared.route("**/api/v1/orders",disconnect_after_save)
+    shop=shared.new_page()
+    shop.goto(url)
+    shop.get_by_placeholder("Mahsulot qidirish...").fill("Sinov non")
+    shop.get_by_role("button",name="Savatga",exact=True).click()
+    shop.get_by_role("button",name="Savat · 1").click()
+    shop.get_by_label("Ism",exact=True).fill("QA REOPEN")
+    shop.get_by_label("Telefon",exact=True).fill("+998000000077")
+    shop.get_by_role("button",name="Buyurtma berish",exact=True).click()
+    expect(shop.get_by_text("Buyurtma holati hali noma’lum.",exact=False)).to_be_visible()
+    assert len(submissions)==1
+    storage=shop.evaluate("JSON.stringify(localStorage)")
+    assert "QA REOPEN" not in storage and "998000000077" not in storage
+    shop.close()
+    business=shared.new_page()
+    business.goto(url+"/business")
+    business.get_by_text("Ega uchun zaxira kirish",exact=True).click()
+    business.get_by_label("Login",exact=True).fill("owner")
+    business.get_by_label("Parol",exact=True).fill(os.environ["OWNER_PASSWORD"])
+    business.get_by_role("button",name="Kirish",exact=True).click()
+    saved=business.locator("article.staff-order").filter(has_text="QA REOPEN")
+    expect(saved).to_have_count(1)
+    expect(saved).to_contain_text(submissions[0][:8])
+    reopened=shared.new_page()
+    reopened.route("**/api/v1/checkout/status",lambda route:route.abort(),times=1)
+    reopened.goto(url)
+    check=reopened.get_by_role("button",name="Holatni tekshirish",exact=True)
+    expect(check).to_be_visible()
+    expect(reopened.get_by_role("button",name="Buyurtma berish",exact=True)).to_be_disabled()
+    check.click()
+    expect(reopened.locator(".mf-order-receipt")).to_contain_text(submissions[0][:8])
+    expect(reopened.locator(".mf-order")).to_have_count(1)
+    assert reopened.evaluate("localStorage.getItem('maxfun.checkoutAttempt.v1')") is None
+    assert reopened.evaluate("localStorage.getItem('cart')") is None
+    assert reopened.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    saved.get_by_role("button",name="Qabul qilish").click()
+    expect(saved.get_by_role("heading",name="Qabul qilindi")).to_be_visible()
+    business.get_by_role("button",name="Chiqish",exact=True).click()
+    expect(business.get_by_text("Ega uchun zaxira kirish",exact=True)).to_be_visible()
+    reopened.get_by_role("button",name="Buyurtmalarim").click()
+    expect(reopened.get_by_role("heading",name="Qabul qilindi")).to_be_visible()
+    expect(reopened.locator(".mf-order-receipt")).not_to_contain_text("Do‘kon tasdiqlashi kutilmoqda")
+    reopened.locator(".mf-receipt summary").click()
+    expect(reopened.locator(".mf-receipt li")).to_contain_text("Sinov non")
+    assert reopened.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    reopened.get_by_role("button",name="Yana savatga qo‘shish").click()
+    expect(reopened.locator(".mf-quoted-total strong")).to_contain_text(re.compile(r"1\s*600"))
+    assert len(submissions)==1
+    print("PASS full app close after lost response, status retry, same-browser staff logout, receipt and reorder without duplicate")
     browser.close()
