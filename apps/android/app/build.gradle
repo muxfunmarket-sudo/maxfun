@@ -1,0 +1,91 @@
+apply plugin: 'com.android.application'
+
+def staffBuild = providers.gradleProperty('maxfunStaff').orNull == 'true'
+def requireReleaseSigning = providers.gradleProperty('maxfunRequireSigning').orNull == 'true'
+def releaseSigningNames = ['MAXFUN_KEYSTORE_PATH', 'MAXFUN_STORE_PASSWORD', 'MAXFUN_KEY_ALIAS', 'MAXFUN_KEY_PASSWORD']
+def releaseSigning = releaseSigningNames.collectEntries { [(it): providers.environmentVariable(it).orNull] }
+def releaseSigningReady = releaseSigningNames.every { releaseSigning[it] }
+if (requireReleaseSigning && (!releaseSigningReady || !file(releaseSigning['MAXFUN_KEYSTORE_PATH']).isFile())) {
+    throw new GradleException('MAXFUN release signing is required but not configured')
+}
+
+def previewCode = staffBuild ? 4 : 10
+def previewName = staffBuild ? '1.0.3' : '1.0.9'
+def configuredCode = providers.environmentVariable('MAXFUN_RELEASE_VERSION_CODE').orNull
+def configuredName = providers.environmentVariable('MAXFUN_RELEASE_VERSION').orNull
+if (requireReleaseSigning && (!(configuredCode ==~ /[1-9][0-9]{0,9}/) ||
+    configuredCode.toLong() <= previewCode || configuredCode.toLong() > 2100000000L ||
+    !(configuredName ==~ /(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})/))) {
+    throw new GradleException('MAXFUN release version and a version code above the preview version are required')
+}
+
+android {
+    namespace = "uz.maxfun.market"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId (staffBuild ? "uz.maxfun.market.staff" : "uz.maxfun.market")
+        if (staffBuild) {
+            resValue 'string', 'maxfun_staff_app_name', 'MAXFUN Business'
+            manifestPlaceholders = [maxfunAppLabel: '@string/maxfun_staff_app_name', maxfunActivityLabel: '@string/maxfun_staff_app_name', maxfunLauncher: '@mipmap/maxfun_business', maxfunSplashTheme: '@style/AppTheme.MaxfunBusinessSplash']
+        } else {
+            manifestPlaceholders = [maxfunAppLabel: '@string/app_name', maxfunActivityLabel: '@string/title_activity_main', maxfunLauncher: '@mipmap/maxfun_market', maxfunSplashTheme: '@style/AppTheme.NoActionBarLaunch']
+        }
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode (requireReleaseSigning ? configuredCode.toInteger() : previewCode)
+        versionName (requireReleaseSigning ? configuredName : previewName)
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        release {
+            if (releaseSigningReady) {
+                storeFile file(releaseSigning['MAXFUN_KEYSTORE_PATH'])
+                storePassword releaseSigning['MAXFUN_STORE_PASSWORD']
+                keyAlias releaseSigning['MAXFUN_KEY_ALIAS']
+                keyPassword releaseSigning['MAXFUN_KEY_PASSWORD']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            debuggable false
+            if (releaseSigningReady) signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

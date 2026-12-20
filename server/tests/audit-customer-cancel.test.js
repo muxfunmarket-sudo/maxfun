@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readdir,readFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {PGlite} from '@electric-sql/pglite';
+import {cancelCustomerOrder,sendStaffCancellation} from '../customer-cancel.js';
+import {privateStaffNoticeSender} from '../order-notification-worker.js';
+const directory=new URL('../../database/migrations/',import.meta.url);
+const apply=async(db,filename)=>db.exec(await readFile(new URL(filename,directory),'utf8'));
+
+test('customer cancellation protects ownership, paid and accepted orders, and replays once',async t=>{
+ const db=new PGlite();t.after(()=>db.close());
+ for(const file of (await readdir(directory)).sort())if(file.slice(0,3)<'038')await apply(db,file);
+ await db.exec("INSERT INTO telegram_customers(id,phone) VALUES (890030,'+998000000020'),(890031,'+998000000021')");
+ await db.exec(`INSERT INTO sessions(digest,expires,telegram_id) VALUES ('buyer',now()+interval '1 day',890030),('other',now()+interval '1 day',890031),('same',now()+interval '1 day',890030)`);
+ const product=randomUUID(),owner=randomUUID();
+ await db.query("INSERT INTO products(id,sku,name_uz,name_ru,price,stock) VALUES($1,'QA-CANCEL','QA','QA',1200,5)",[product]);
+ await db.query("INSERT INTO employees(id,username,password_hash,role) VALUES($1,'qaowner','no-password','owner')",[owner]);
+ await db.query("INSERT INTO staff_telegram_links(employee_id,telegram_id) VALUES($1,890032)",[owner]);
+ const order=async(status='new',method='cash')=>{
+  const id=randomUUID();
+  await db.query("INSERT INTO orders(id,customer,request_key,fingerprint,name,phone,total,status,payment_method) VALUES ($1,'buyer',$2,'test','QA','+998000000020',1200,$3,$4)",[id,randomUUID(),status,method]);
+  await db.query("INSERT INTO order_items(order_id,product_id,name,quantity,price) VALUES ($1,$2,'QA',1,1200)",[id,product]);
+  return id;
+ };
+ const cash=await order(),accepted=await order('accepted'),paid=await order('new','click');
+ await db.query("INSERT INTO payments(order_id,status,amount) VALUES($1,'verified',1200)",[paid]);
+ const tracked=['orders','order_items','payments','products'];
+ const counts=()=>Promise.all(tracked.map(table=>db.query('SELECT count(*)::int AS n FROM '+table).then(q=>q.rows[0].n)));
+ const before=await counts();assert.ok(before.every(x=>x>0));
+ for(let i=0;i<2;i++)await apply(db,'038_customer_cancellations.sql');
+ assert.deepEqual(await counts(),before);
+ await assert.rejects(cancelCustomerOrder(db,{id:cash,actor:'other',telegramId:890031}),{status:404});
+ await assert.rejects(cancelCustomerOrder(db,{id:accepted,actor:'buyer'}),{status:409,code:'transition'});
+ await assert.rejects(cancelCustomerOrder(db,{id:paid,actor:'buyer'}),{status:409,code:'payment_state'});
+ const cancel=()=>cancelCustomerOrder(db,{id:cash,actor:'same',telegramId:890030});
+ assert.deepEqual(await cancel(),await cancel());
+ const sent=[];const send=async(to,m)=>sent.push({to,m});
+ assert.equal(await sendStaffCancellation(db,send),true);
+ assert.equal(await sendStaffCancellation(db,send),false);
+ assert.equal(sent.length,1);assert.equal(sent[0].to,'890032');
+ assert.deepEqual(await counts(),before);
+ assert.equal((await db.query("SELECT count(*)::int AS n FROM order_events WHERE order_id=$1 AND status='cancelled'",[cash])).rows[0].n,1);
+
+ const makeNotice=async()=>{
+  const id=await order();
+  await cancelCustomerOrder(db,{id,actor:'buyer'});
+  return id;
+ };
+ const attempts=[];
+ const customer={async callApi(method,msg,{signal}){
+  assert.equal(method,'sendMessage');assert.ok(signal instanceof AbortSignal);
+  attempts.push(['customer',msg]);
+ }};
+ let failure;
+ const dedicated={async callApi(method,msg,{signal}){
+  assert.equal(method,'sendMessage');assert.ok(signal instanceof AbortSignal);
+  attempts.push(['dedicated',msg]);
+  if(failure)throw failure;
+ }};
+ const sendRouted=privateStaffNoticeSender(()=>dedicated,customer);
+ const telegramError=code=>Object.assign(Error('synthetic Telegram rejection'),{response:{error_code:code,parameters:{retry_after:20}}});
+ const settle=()=>sendStaffCancellation(db,sendRouted);
+ let current=await makeNotice();
+ assert.equal(await settle(),true);
+ assert.deepEqual(attempts.splice(0).map(([bot,msg])=>[bot,msg.chat_id,msg.protect_content]),[['dedicated','890032',true]]);
+ current=await makeNotice();failure=telegramError(403);
+ assert.equal(await settle(),true);
+ assert.deepEqual(attempts.splice(0).map(([bot,msg])=>[bot,msg.chat_id,msg.protect_content]),[['dedicated','890032',true],['customer','890032',true]]);
+ current=await makeNotice();failure=telegramError(429);
+ assert.equal(await settle(),true);
+ assert.equal(await settle(),false);
+ assert.deepEqual(attempts.splice(0).map(([bot])=>bot),['dedicated']);
+ assert.deepEqual((await db.query('SELECT attempts,finished_at FROM staff_customer_cancellations WHERE order_id=$1',[current])).rows[0],{attempts:1,finished_at:null});
+ await db.query("UPDATE staff_customer_cancellations SET next_attempt_at=now()-interval '1 second' WHERE order_id=$1",[current]);
+ failure=null;
+ assert.equal(await settle(),true);
+ assert.deepEqual(attempts.splice(0).map(([bot])=>bot),['dedicated']);
+ current=await makeNotice();failure=new DOMException('synthetic timeout','TimeoutError');
+ assert.equal(await settle(),true);
+ assert.equal(await settle(),false);
+ assert.deepEqual(attempts.splice(0).map(([bot])=>bot),['dedicated']);
+ assert.equal((await db.query('SELECT attempts FROM staff_customer_cancellations WHERE order_id=$1 AND finished_at IS NOT NULL',[current])).rows[0].attempts,1);
+});

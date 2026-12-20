@@ -1,0 +1,7 @@
+.driver-cash,.driver-cash-body,.driver-cash article,.driver-cash form{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.driver-cash>summary{display:flex;align-items:center;min-height:44px;white-space:normal}
+.driver-cash select,.driver-cash input,.driver-cash button{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.driver-cash select,.driver-cash input{width:100%;font-size:16px}
+.driver-cash article{margin-top:10px}
+.driver-cash article p{margin:7px 0}
+.driver-cash-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}

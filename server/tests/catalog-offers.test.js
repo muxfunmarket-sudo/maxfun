@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {readdir,readFile} from 'node:fs/promises';
+import {PGlite} from '@electric-sql/pglite';
+import express from 'express';
+import {listPublicProducts} from '../catalog.js';
+import {mountPublicCatalogOffers,mountStaffCatalogOffers} from '../catalog-offers.js';
+import {calculateOrder,placeOrder} from '../order-core.js';
+
+test('public promotions use authorized sale prices for orders, preserve snapshots, and curated collections never imply a discount',async t=>{
+ const db=new PGlite();
+ const folder=new URL('../../database/migrations/',import.meta.url);
+ for(const path of (await readdir(folder)).sort())await db.exec(await readFile(new URL(path,folder),'utf8'));
+ const a=randomUUID(),b=randomUUID(),c=randomUUID(),d=randomUUID();
+ for(const [id,cat,available] of [[a,'water',true],[b,'juices',true],[c,'fresh',false],[d,'fresh',true]]){
+  await db.query('INSERT INTO products(id,sku,name_uz,name_ru,price,stock,category,available) VALUES ($1,$2,$2,$2,10000,0,$3,$4)',[id,id,cat,available]);
+ }
+ await db.query("INSERT INTO sessions(digest,staff,expires) VALUES ('offers-customer',false,now()+interval '1 hour')");
+ const app=express();app.use(express.json());mountPublicCatalogOffers(app,db);
+ app.use('/staff/catalog/offers',(req,res,next)=>{if(req.get('x-test-owner')==='1')next();else res.sendStatus(403)});
+ mountStaffCatalogOffers(app,db);
+ app.use((e,req,res,next)=>res.status(400).json({error:e.message}));
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(async()=>{await new Promise(r=>server.close(r));await db.close()});
+ const base='http://127.0.0.1:'+server.address().port;
+ const post=async (data,path='',owner='1')=>{
+  const r=await fetch(base+'/staff/catalog/offers'+path,{method:'POST',headers:{'Content-Type':'application/json','x-test-owner':owner},body:JSON.stringify(data)});
+  return [r.status,r.status===403?null:await r.json()];
+ };
+ const offers=async()=>await (await fetch(base+'/offers')).json();
+ const time=(ms)=>new Date(Date.now()+ms).toISOString();
+ const deal={kind:'promotion',title:'Real test deal',product_id:a,sale_price:7000,starts_at:time(-60000),ends_at:time(600000)};
+ assert.deepEqual(await offers(),{promotions:[],bundles:[]});
+ assert.equal((await post(deal,'','0'))[0],403);
+ assert.deepEqual(await post({...deal,sale_price:10000}),[400,{error:'invalid_sale_price'}]);
+ assert.deepEqual(await post({...deal,product_id:c}),[409,{error:'product_unavailable'}]);
+ const [created,promo]=await post(deal);assert.equal(created,201,JSON.stringify(promo));
+ assert.deepEqual(await post(deal),[409,{error:'existing_offer'}]);
+ assert.equal((await post({...deal,product_id:b,starts_at:time(120000)}))[0],201);
+ assert.equal((await offers()).promotions.length,1);
+ const card=(await offers()).promotions[0].product;
+ assert.equal(card.price,7000);assert.equal(card.regular_price,10000);
+ const drinks=await listPublicProducts(db,{category:'drinks'});
+ assert.deepEqual(new Set(drinks.map(x=>x.id)),new Set([a,b]));
+ assert.equal(drinks.find(x=>x.id===a).price,7000);
+ const items=[{id:a,quantity:2},{id:b,quantity:1}];
+ const quote=await calculateOrder(db,items);assert.equal(quote.total,24000);
+ const order=await placeOrder(db,'offers-customer',{key:randomUUID(),name:'Synthetic',phone:'+998900000001',total:quote.total,items});
+ assert.equal(order.total,24000);
+ const pack={kind:'bundle',title:'Pair',description:'Curated example',product_ids:[a,b]};
+ assert.deepEqual(await post({...pack,product_ids:[a,c]}),[409,{error:'product_unavailable'}]);
+ const [bundleCreated,bundle]=await post(pack);assert.equal(bundleCreated,201,JSON.stringify(bundle));
+ assert.deepEqual((await offers()).bundles[0].products.map(p=>p.price),[7000,10000]);
+ assert.equal((await post({},'/promotion/'+promo.id+'/disable'))[0],200);
+ assert.equal((await calculateOrder(db,items)).total,30000);
+ await assert.rejects(placeOrder(db,'offers-customer',{key:randomUUID(),name:'Synthetic',phone:'+998900000001',total:quote.total,items}),e=>e.code==='price_changed');
+ assert.equal((await db.query('SELECT price FROM order_items WHERE order_id=$1 AND product_id=$2',[order.id,a])).rows[0].price,7000);
+ await db.query('UPDATE products SET available=false WHERE id=$1',[a]);assert.deepEqual((await offers()).bundles,[]);
+ assert.equal((await post({},'/bundle/'+bundle.id+'/disable'))[0],200);
+});

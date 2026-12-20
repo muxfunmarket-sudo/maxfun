@@ -1,0 +1,1 @@
+{"build":{"builder":"DOCKERFILE"},"deploy":{"healthcheckPath":"/ready","healthcheckTimeout":60}}
