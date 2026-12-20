@@ -60,3 +60,6 @@
 .customer-polish .mf-receipt .mf-quiet,.customer-polish .mf-recovery .mf-quiet{min-height:48px;white-space:normal;max-width:100%;width:100%;margin-top:6px}
 .mf-recovery{padding:10px;margin-bottom:12px;background:var(--mf-order-soft);color:var(--mf-order-strong);border-radius:12px}
 .mf-recovery p{margin:0}
+.mf-order-total{display:flex;justify-content:space-between;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:10px 0 14px;font-weight:650}
+.mf-order-total strong{font-size:1.15rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.customer-polish .mf-order .mf-order-cancel{display:block;width:100%;min-height:48px;padding:8px 12px;margin:10px 0 0;background:transparent;color:var(--mf-muted);border:1px solid var(--mf-control-line);font-size:.91rem}

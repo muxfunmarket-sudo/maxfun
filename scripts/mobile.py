@@ -418,7 +418,11 @@ with sync_playwright() as pw:
     assert "QA REOPEN" not in storage and "998000000077" not in storage
     shop.close()
     business=shared.new_page()
+    business.route("**/api/v1/telegram/status",lambda route:route.fulfill(json={
+        "bot":"fixture_customer_bot","staff_bot":"fixture_staff_bot","staff_group":"bot_not_admin"
+    }))
     business.goto(url+"/business")
+    expect(business.locator(".staff-primary-link")).to_have_attribute("href","https://t.me/fixture_staff_bot")
     business.get_by_text("Ega uchun zaxira kirish",exact=True).click()
     business.get_by_label("Login",exact=True).fill("owner")
     business.get_by_label("Parol",exact=True).fill(os.environ["OWNER_PASSWORD"])
@@ -426,6 +430,13 @@ with sync_playwright() as pw:
     saved=business.locator("article.staff-order").filter(has_text="QA REOPEN")
     expect(saved).to_have_count(1)
     expect(saved).to_contain_text(submissions[0][:8])
+    expect(business.locator(".mf-group-warning")).to_be_visible()
+    shared.set_offline(True)
+    business.get_by_role("button",name="Yangilash",exact=True).click()
+    expect(business.locator(".mf-orders-stale")).to_be_visible()
+    expect(saved).to_have_count(1)
+    shared.set_offline(False)
+    expect(business.locator(".mf-orders-stale")).to_have_count(0)
     reopened=shared.new_page()
     reopened.route("**/api/v1/checkout/status",lambda route:route.abort(),times=1)
     reopened.goto(url)
@@ -438,6 +449,9 @@ with sync_playwright() as pw:
     assert reopened.evaluate("localStorage.getItem('maxfun.checkoutAttempt.v1')") is None
     assert reopened.evaluate("localStorage.getItem('cart')") is None
     assert reopened.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    total=reopened.locator(".mf-order-total").bounding_box()
+    cancel=reopened.locator(".mf-order-cancel").bounding_box()
+    assert total["y"]+total["height"]<=cancel["y"]
     saved.get_by_role("button",name="Qabul qilish").click()
     expect(saved.get_by_role("heading",name="Qabul qilindi")).to_be_visible()
     business.get_by_role("button",name="Chiqish",exact=True).click()
@@ -447,7 +461,9 @@ with sync_playwright() as pw:
     expect(reopened.locator(".mf-order-receipt")).not_to_contain_text("Do‘kon tasdiqlashi kutilmoqda")
     reopened.locator(".mf-receipt summary").click()
     expect(reopened.locator(".mf-receipt li")).to_contain_text("Sinov non")
+    expect(reopened.locator(".mf-receipt time")).to_have_text(re.compile(r"\d{2}\.\d{2}\.\d{4} · \d{2}:\d{2}"))
     assert reopened.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    expect(reopened.locator(".mf-order-cancel")).to_have_count(0)
     reopened.get_by_role("button",name="Yana savatga qo‘shish").click()
     expect(reopened.locator(".mf-quoted-total strong")).to_contain_text(re.compile(r"1\s*600"))
     assert len(submissions)==1

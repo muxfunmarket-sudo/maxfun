@@ -8,10 +8,11 @@ export function OrderDetails({locale,items,created,method,delivery,disabled,add,
 }){
  const t=(uz:string,ru:string,en:string)=>translate(locale,uz,ru,en);
  const date=created?new Date(created):null;
- const stamp=date&&Number.isFinite(date.getTime())?new Intl.DateTimeFormat(
-  {uz:'uz-UZ',ru:'ru-RU',en:'en-GB'}[locale],
-  {timeZone:'Asia/Tashkent',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}
- ).format(date):null;
+ const parts=date&&Number.isFinite(date.getTime())?new Intl.DateTimeFormat('en-GB',{
+  timeZone:'Asia/Tashkent',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+ }).formatToParts(date):[];
+ const value=(kind:string)=>parts.find(part=>part.type===kind)?.value;
+ const stamp=parts.length?`${value('day')}.${value('month')}.${value('year')} · ${value('hour')}:${value('minute')}`:null;
  const count=items.reduce((sum,line)=>sum+line.quantity,0);
  return <div className="mf-receipt">
   <div className="mf-receipt-meta">

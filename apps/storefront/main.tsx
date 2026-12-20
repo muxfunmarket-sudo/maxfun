@@ -136,7 +136,10 @@ function App(){
      else throw err;
     }
    }
-   if(seq===orderRead.current)setOrdersStale(false);
+   if(seq===orderRead.current){
+    setOrdersStale(false);
+    if(ordersStale)E(current=>current==='offline'||current==='network'?'':current);
+   }
   }catch(err){
    if(seq!==orderRead.current)return;
    const code=err instanceof Error?err.message:'network';
@@ -256,7 +259,7 @@ function App(){
    document.removeEventListener('visibilitychange',refresh);
    window.removeEventListener('online',refresh);
   };
- },[staff,screen,logged,linked,staffClickGrant]);
+ },[staff,screen,logged,linked,staffClickGrant,ordersStale]);
  function go(v:CustomerScreen){
   if(v!==screen){if(screen==='history')setOrderReceipt(null);S(v);window.scrollTo({top:0,behavior:'instant'});}
   if(v==='history')void run(history);
@@ -429,7 +432,10 @@ function App(){
  {staff&&<div className="staff-filters" aria-label={t('Buyurtma filtri','Фильтр заказов')}><button aria-pressed={orderFilter==='active'} onClick={()=>OF('active')}>{t('Jarayonda','В работе')} · {activeOrders.length}</button><button aria-pressed={orderFilter==='all'} onClick={()=>OF('all')}>{t('Oxirgi buyurtmalar','Последние заказы')}</button></div>}
  {staff&&handoffNotice&&<p role="status">{handoffNotice}</p>}{!ordersStale&&!visibleOrders.length&&(staff?<p>{t('Hozircha buyurtma yo‘q','Заказов пока нет','No orders yet')}</p>:busy?<ShopSkeleton label={t('Buyurtmalar yuklanmoqda','Загрузка заказов','Loading orders')}/>:<ShopEmpty icon="history" title={t('Hozircha buyurtma yo‘q','Заказов пока нет','No orders yet')} description={t('Buyurtma holati shu yerda ko‘rinadi.','Здесь будет статус ваших заказов.','Your order status will appear here.')}/>)}{visibleOrders.map(o=><article className={staff?'staff-order':'mf-order'} key={o.id}><small>#{o.id.slice(0,8)}</small><h2>{labels[o.status]}</h2>
  {!staff&&!!o.items?.length&&<OrderDetails locale={locale} created={o.created} method={o.payment_method} delivery={!!o.delivery} items={o.items} disabled={checkoutFrozen} money={money} add={addPreviousOrder}/>}
- {!staff&&o.status==='new'&&<p>{t('Do‘kon buyurtmani tekshiryapti.','Магазин проверяет заказ.','The store is reviewing your order.')}</p>}{!staff&&o.status==='new'&&(!o.payment_status||o.payment_status==='awaiting_stock')&&<button type="button" className="mf-order-cancel" disabled={busy} onClick={()=>{if(confirm(t('Buyurtmani bekor qilasizmi?','Отменить заказ?','Cancel your order?')))void run(async()=>{await api('orders/'+o.id+'/cancel',{});await history()})}}>{t('Buyurtmani bekor qilish','Отменить заказ','Cancel order')}</button>}{staff&&<><p>{o.name}{o.phone&&<> · {o.phone}</>}</p>{o.address_hidden&&<p>{t('Mijoz manzili va telefoni yashirilgan.','Адрес и телефон клиента скрыты.','Customer address and phone are hidden.')}</p>}{o.claimed_name&&<p>{t('Tayyorlovchi','Исполнитель')}: {o.claimed_name}</p>}{o.items?.map(i=><p key={i.name}>{i.name} × {i.quantity}</p>)}</>}<strong>{money(o.total)}</strong><>{o.delivery&&<DeliveryOrderCard ru={ru} locale={locale} staff={staff} canManage={staff&&o.address_hidden===false} delivery={o.delivery} orderId={o.id} ready={o.status==='ready'} refresh={history}/>}{!staff&&o.delivery&&['picked_up','onroad'].includes(o.delivery.status)&&<DeliveryLive ru={ru} orderId={o.id}/>}</>{(!staff||!o.address_hidden)&&<OrderPayment order={o} staff={staff} run={run} refresh={history}/>}<Substitution locale={locale} staff={staff} id={o.id} items={o.items} proposal={o.proposal} run={run} refresh={history} canPropose={o.status==='new'&&(o.payment_method==='cash'||o.payment_method==='click'&&o.payment_status==='awaiting_stock')&&(!o.address_hidden||!o.claimed_name)}/>{staff&&<StaffOrderSteps order={o} locale={locale} busy={busy||updatingOrder===o.id} canCancel onAction={action=>{
+ {!staff&&<div className="mf-order-total"><span>{t('Jami','Итого','Total')}</span><strong>{money(o.total)}</strong></div>}
+ {!staff&&orderReceipt?.id!==o.id&&o.status==='new'&&<p>{t('Do‘kon buyurtmani tekshiryapti.','Магазин проверяет заказ.','The store is reviewing your order.')}</p>}{!staff&&o.status==='new'&&(!o.payment_status||o.payment_status==='awaiting_stock')&&<button type="button" className="mf-order-cancel" disabled={busy} onClick={()=>{if(confirm(t('Buyurtmani bekor qilasizmi?','Отменить заказ?','Cancel your order?')))void run(async()=>{await api('orders/'+o.id+'/cancel',{});await history()})}}>{t('Buyurtmani bekor qilish','Отменить заказ','Cancel order')}</button>}{staff&&<><p>{o.name}{o.phone&&<> · {o.phone}</>}</p>{o.address_hidden&&<p>{t('Mijoz manzili va telefoni yashirilgan.','Адрес и телефон клиента скрыты.','Customer address and phone are hidden.')}</p>}{o.claimed_name&&<p>{t('Tayyorlovchi','Исполнитель')}: {o.claimed_name}</p>}{o.items?.map(i=><p key={i.id}>{i.name} × {i.quantity}</p>)}</>}
+ {staff&&<strong>{money(o.total)}</strong>}
+ <>{o.delivery&&<DeliveryOrderCard ru={ru} locale={locale} staff={staff} canManage={staff&&o.address_hidden===false} delivery={o.delivery} orderId={o.id} ready={o.status==='ready'} refresh={history}/>}{!staff&&o.delivery&&['picked_up','onroad'].includes(o.delivery.status)&&<DeliveryLive ru={ru} orderId={o.id}/>}</>{(!staff||!o.address_hidden)&&<OrderPayment order={o} staff={staff} run={run} refresh={history}/>}<Substitution locale={locale} staff={staff} id={o.id} items={o.items} proposal={o.proposal} run={run} refresh={history} canPropose={o.status==='new'&&(o.payment_method==='cash'||o.payment_method==='click'&&o.payment_status==='awaiting_stock')&&(!o.address_hidden||!o.claimed_name)}/>{staff&&<StaffOrderSteps order={o} locale={locale} busy={busy||updatingOrder===o.id} canCancel onAction={action=>{
  if(action==='claim')void run(async()=>{await api('staff/orders/'+o.id+'/claim',{});await history()});
  else void changeStaffOrder(o.id,action);
 }}/>}{staff&&o.handoff_revision&&['owner','employee'].includes(logged)&&<OrderHandoff key={o.handoff_revision} id={o.id} revision={o.handoff_revision} locale={locale} disabled={busy||updatingOrder===o.id} onDone={value=>handoffDone(o.id,value)} onStale={()=>void history().catch(()=>{})}/>}</article>)}</section>}</main>

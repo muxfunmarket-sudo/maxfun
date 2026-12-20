@@ -44,3 +44,5 @@ body:has(.business-shell[data-resolved-theme=dark]){background:#171417;color:#fb
 .mf-group-warning,.mf-orders-stale{padding:10px 12px;margin:8px 0 12px;border-radius:12px;font-size:.9rem;line-height:1.45;background:#fff2e2;color:#713300}
 [data-resolved-theme=dark] :is(.mf-group-warning,.mf-orders-stale){background:#3b2a23;color:#ffcfab}
 .mf-orders-stale p{margin:0}
+.business-shell .staff-order .order-proposal:has(>button){margin-top:12px;padding:0;background:transparent;border:0;color:inherit}
+.business-shell .staff-order .order-proposal>button{min-height:48px;padding:8px 12px;width:100%;color:inherit;background:transparent;border:1px solid var(--edge);font-size:.9rem}
